@@ -171,7 +171,7 @@ def run(cmd, root, fmt):
         args += ["--format=" + fmt, "--attachments=1", "--notes=1", "--history=1", "--includeSource=1",
                  "--includeHtml=1", "--includeClients=1", "--customFields=cf_1", "--resolveNames=1"]
     else:
-        args += ["--estimate=1"]
+        args += ["--estimate=1", "--includeClients=1", "--dictionaries=0"]
     if fmt == "jsonl":
         lock = root / (".account-" + hashlib.sha256(HOST.encode()).hexdigest() + ".lock")
         REQUESTS.clear()
@@ -263,6 +263,9 @@ def run(cmd, root, fmt):
     assert result.returncode == 0 and not result.stderr, result
     assert not ERRORS, ERRORS
     if fmt == "estimate":
+        # Two tickets share one client. Estimate one profile without fetching it.
+        assert b"full export ~4 requests" in result.stdout and len(REQUESTS) == 3, result
+        assert "/api/users/6.json" not in REQUESTS
         assert b"messages 3 " in result.stdout and not list(root.glob("????????????????")), result
         return
     if fmt == "jsonl":

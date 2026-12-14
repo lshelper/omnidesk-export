@@ -12,7 +12,7 @@ import (
 )
 
 // Split busy intervals before reaching the API's 500-page cap.
-func (j *job) sampleRange(from, to int64, first page, positions []int) []string {
+func (j *job) sampleRange(from, to int64, first page, positions []int) []object {
 	if len(positions) == 0 {
 		return nil
 	}
@@ -34,7 +34,7 @@ func (j *job) sampleRange(from, to int64, first page, positions []int) []string 
 	}
 	data := first
 	pageNumber := 1
-	var ids []string
+	var tickets []object
 	for _, pos := range positions {
 		n := pos/100 + 1
 		if n != pageNumber {
@@ -42,9 +42,9 @@ func (j *job) sampleRange(from, to int64, first page, positions []int) []string 
 			pageNumber = n
 		}
 		require(data.total == first.total && pos%100 < len(data.rows), "sample page changed")
-		ids = append(ids, str(j.ticket(data.rows[pos%100], from, to)["case_id"]))
+		tickets = append(tickets, j.ticket(data.rows[pos%100], from, to))
 	}
-	return ids
+	return tickets
 }
 
 func (j *job) projectedSeconds(requests int, now time.Time) float64 {
@@ -72,17 +72,33 @@ func (j *job) estimate() {
 		positions = append(positions, a+rand.IntN(b-a))
 		weights = append(weights, b-a)
 	}
-	ids := j.sampleRange(from, to, first, positions)
+	tickets := j.sampleRange(from, to, first, positions)
 	requests := int((to-from)/86400) + 1 + max(total-1, 0)/100
 	if j.on("history") {
 		requests += total
 	}
 	if j.on("includeClients") {
-		requests += total
+		profileWeights := map[string]int{}
+		for i, ticket := range tickets {
+			uid := str(ticket["user_id"])
+			if uid == "" || uid == "0" {
+				continue
+			}
+			// Only extrapolate clients seen once. Repeated IDs share one profile.
+			if _, seen := profileWeights[uid]; seen {
+				profileWeights[uid] = 1
+			} else {
+				profileWeights[uid] = weights[i]
+			}
+		}
+		for _, weight := range profileWeights {
+			requests += weight
+		}
 	}
 	messages := 0
 	seen := map[string]bool{}
-	for i, k := range ids {
+	for i, ticket := range tickets {
+		k := str(ticket["case_id"])
 		require(!seen[k], "duplicate sample case")
 		seen[k] = true
 		before := j.requests

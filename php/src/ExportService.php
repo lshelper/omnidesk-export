@@ -140,9 +140,18 @@ final class ExportService
 
             // The generator visits both halves in order, preserving the slice weights.
             $ids = [];
-            foreach ($this->sampleIds($query, $positions, $total, $first) as $id) {
+            $profileWeights = [];
+            foreach ($this->sampleCases($query, $positions, $total, $first) as $case) {
+                $id = (int)$case['case_id'];
                 if (isset($ids[$id])) {
                     throw new RuntimeException('Sample changed. Repeat the estimate.');
+                }
+                if (!empty($options['includeClients'])) {
+                    $userId = $this->participantId($case, 'user_id', $id);
+                    if ($userId) {
+                        // Only extrapolate clients seen once. Repeated IDs share one profile.
+                        $profileWeights[$userId] = isset($profileWeights[$userId]) ? 1 : $weights[count($ids)];
+                    }
                 }
                 $ids[$id] = true;
                 $selected = count($ids);
@@ -178,9 +187,7 @@ final class ExportService
             if (!empty($options['history'])) {
                 $requests += $total;
             }
-            if (!empty($options['includeClients'])) {
-                $requests += $total;
-            }
+            $requests += array_sum($profileWeights);
 
             return [
                 'cases' => $total,
@@ -195,7 +202,7 @@ final class ExportService
         }
     }
 
-    private function sampleIds(array $query, array $positions, int $total, array $first): iterable
+    private function sampleCases(array $query, array $positions, int $total, array $first): iterable
     {
         if (!$positions) {
             return;
@@ -224,8 +231,8 @@ final class ExportService
                 }
             }
 
-            yield from $this->sampleIds($left, $early, $leftCount, $leftRows);
-            yield from $this->sampleIds($right, $late, $rightCount, $rightRows);
+            yield from $this->sampleCases($left, $early, $leftCount, $leftRows);
+            yield from $this->sampleCases($right, $late, $rightCount, $rightRows);
             return;
         }
 
@@ -246,7 +253,7 @@ final class ExportService
                 throw new RuntimeException('Incomplete sample page');
             }
             $this->checkFilters($case, $query);
-            yield (int)$case['case_id'];
+            yield $case;
         }
     }
 
