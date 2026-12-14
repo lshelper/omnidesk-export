@@ -259,14 +259,23 @@ func (j *job) messages(caseID string, estimate *attachmentEstimate, weight int) 
 		case user != nil && user != 0:
 			author = "user"
 		}
+		messageID := id(row["message_id"])
+		created := opt(row["created_at"])
+		if created != nil {
+			if _, ok := parseTime(created); !ok {
+				fail("invalid created_at case=%s message=%d", caseID, messageID)
+			}
+		}
 		sent := opt(row["sent_at"])
 		if sent != nil {
 			_, ok := parseTime(sent)
-			require(ok, "invalid sent_at")
+			if !ok {
+				fail("invalid sent_at case=%s message=%d", caseID, messageID)
+			}
 		}
 		m := object{
-			"message_id": id(row["message_id"]),
-			"created_at": str(row["created_at"]),
+			"message_id": messageID,
+			"created_at": str(created),
 			"sent_at":    sent,
 			"note":       note,
 			"staff_id":   staff,

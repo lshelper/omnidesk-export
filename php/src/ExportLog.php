@@ -152,11 +152,14 @@ final class ExportLog
         if (preg_match('/\bcase=(\d+)\b/', $message, $case)) {
             $fields['case'] = $case[1];
         }
+        if (preg_match('/\bmessage=(\d+)\b/', $message, $match)) {
+            $fields['message'] = $match[1];
+        }
         if (preg_match('/\bpage=(\d+)\b/', $message, $page)) {
             $fields['page'] = $page[1];
         }
         $knownFields = [
-            'created_at', 'closed_at', 'custom_fields', 'group_id', 'labels', 'staff_id', 'user_id', 'rated_staff_id',
+            'created_at', 'sent_at', 'closed_at', 'custom_fields', 'group_id', 'labels', 'staff_id', 'user_id', 'rated_staff_id',
             'subject', 'channel_source', 'content', 'content_html',
             'rating', 'rating_comment', 'case_number', 'first_response_speed', 'status', 'priority', 'channel',
         ];

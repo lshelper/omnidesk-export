@@ -700,6 +700,10 @@ final class ExportService
                 } elseif ($userId) {
                     $author = 'user';
                 }
+                $created = $this->optionalValue($row, 'created_at');
+                if ($created !== null && !self::parseDate($created)) {
+                    throw new RuntimeException("Invalid created_at case=$id message=$messageId");
+                }
                 $sent = $this->optionalValue($row, 'sent_at');
                 if ($sent !== null && !self::parseDate($sent)) {
                     throw new RuntimeException("Invalid sent_at case=$id message=$messageId");
@@ -714,7 +718,7 @@ final class ExportService
                 }
                 $message = [
                     'message_id' => $messageId,
-                    'created_at' => $row['created_at'] ?? '',
+                    'created_at' => $created ?? '',
                     'sent_at' => $sent,
                     'author' => $author,
                     'note' => (int)$note,

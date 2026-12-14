@@ -241,6 +241,8 @@ def check_invalid_fields(args, env, root):
         (API.case_override, "subject", ["private-value"]),
         (API.message_override, "content", {"body": "private-value"}),
         (API.message_override, "content_html", ["private-value"]),
+        (API.message_override, "created_at", "private-value"),
+        (API.message_override, "sent_at", "private-value"),
     ]:
         output = root / field
         output.mkdir(mode=0o700)
@@ -253,7 +255,11 @@ def check_invalid_fields(args, env, root):
         assert failed.returncode and field.encode() in failed.stderr, failed
         job, = output.glob("????????????????")
         assert not (job / "export.zip").exists() and not (job / "manifest.json").exists()
-        assert b"private-value" not in failed.stderr + (job / "export.log").read_bytes()
+        log = (job / "export.log").read_bytes()
+        assert b"private-value" not in failed.stderr + log
+        if field in ("created_at", "sent_at"):
+            for data in (failed.stderr, log):
+                assert b"case=10" in data and b"message=2" in data and field.encode() in data, data
         REQUESTS.clear()
 
 
