@@ -142,6 +142,7 @@ final class ExportCommand
             $service = new ExportService(new ExportClient($http, $rpm, null, $hosts));
             $options = [
                 'host' => $host,
+                'accountHash' => hash('sha256', $host . "\0" . $email),
                 'query' => $query,
                 'format' => $format,
                 'notes' => $notes === '1',

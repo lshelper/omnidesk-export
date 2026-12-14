@@ -6,7 +6,7 @@ use RuntimeException;
 
 final class ExportFiles
 {
-    private const INDEX_VERSION = 8;
+    private const INDEX_VERSION = 9;
 
     private $dir;
     private $log;
@@ -65,7 +65,7 @@ final class ExportFiles
                 throw new RuntimeException('Incompatible index. Start a new export without --resume.');
             }
             if ($this->state['options'] !== $options) {
-                throw new RuntimeException('Resume requires the original export parameters');
+                throw new RuntimeException('Resume requires the original export parameters and account');
             }
             if (!empty($this->state['complete'])
                 && (is_file("$directory/manifest.json") || !is_file("$directory/index.jsonl"))) {
@@ -367,10 +367,8 @@ final class ExportFiles
             throw new RuntimeException('Cannot seek index');
         }
         while (($line = fgets($this->index)) !== false) {
-            $case = json_decode($line, true, 512, JSON_THROW_ON_ERROR);
-            if (isset($case['custom_fields'])) {
-                $case['custom_fields'] = (object)$case['custom_fields'];
-            }
+            // Keep nested JSON objects intact, including {} and numeric property names.
+            $case = (array)json_decode($line, false, 512, JSON_THROW_ON_ERROR);
             yield $case;
         }
     }

@@ -316,13 +316,15 @@ final class ExportClient
 
     private function decode(string $body, string $key): array
     {
-        $data = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+        // Convert only the API envelope and record fields consumed by the exporter.
+        // Arbitrary field values must retain their JSON object/list distinction.
+        $data = (array)json_decode($body, false, 512, JSON_THROW_ON_ERROR);
         if ($key === 'profile') {
-            if (!is_array($data['user'] ?? null)) {
+            if (!(($data['user'] ?? null) instanceof \stdClass)) {
                 throw new RuntimeException('Invalid user profile');
             }
 
-            return $data['user'];
+            return (array)$data['user'];
         }
         $total = $this->integer($data['total_count'] ?? null, 'total_count', 0);
         if ($key === 'changelog') {
@@ -330,12 +332,28 @@ final class ExportClient
                 throw new RuntimeException('Invalid changelog');
             }
 
-            return [$total, $data['changelog']];
+            $events = [];
+            foreach ($data['changelog'] as $event) {
+                if (!$event instanceof \stdClass) {
+                    throw new RuntimeException('Invalid history event');
+                }
+                $events[] = (array)$event;
+            }
+
+            return [$total, $events];
         }
         unset($data['total_count']);
         $items = [];
         foreach ($data as $row) {
-            $item = $row[$key] ?? null;
+            $item = (array)($row->{$key} ?? null);
+            if ($key === 'case' && ($item['custom_fields'] ?? null) instanceof \stdClass) {
+                $item['custom_fields'] = (array)$item['custom_fields'];
+            }
+            if ($key === 'message' && is_array($item['attachments'] ?? null)) {
+                foreach ($item['attachments'] as $index => $attachment) {
+                    $item['attachments'][$index] = (array)$attachment;
+                }
+            }
             $idField = $key === 'custom_channel' ? 'channel_id' : $key . '_id';
             $id = $this->integer($item[$idField] ?? null, $idField, 1);
             if (isset($items[$id])) {

@@ -18,10 +18,11 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 DATE = "Wed, 01 Jan 2025 00:00:00 +0000"
 AUTH = "Basic " + base64.b64encode(b"agent@example.invalid:test-only").decode()
+NESTED = {"empty": {}, "map": {"0": "A", "1": "B"}, "items": [[], {}, {"ids": [2, 1]}]}
 CASE = dict(case_id=10, case_number="010", created_at=DATE, group_id=4, status="closed",
             labels=[3], channel="email", priority="normal", subject="=Subject", staff_id=7,
             user_id=6, language_id=1, rating="high", rated_staff_id=7, rating_comment="Спасибо",
-            first_response_speed=2, custom_fields={"cf_1": "ok", "cf_2": "omit-me"},
+            first_response_speed=2, custom_fields={"cf_1": NESTED, "cf_2": "omit-me"},
             channel_source="test", deleted=False, spam=0)
 DATA = {1: b"hello world", 2: b"MZtest", 3: b"wrong-size"}
 REQUESTS = []
@@ -33,6 +34,7 @@ def page(kind, *rows):
 
 
 class API(BaseHTTPRequestHandler):
+    auth = AUTH
     fail_once = False
     history_attempt = 0
 
@@ -43,7 +45,7 @@ class API(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         q = parse_qs(urlsplit(self.path).query)
         REQUESTS.append(path)
-        if self.headers.get("Authorization") != (AUTH if path.startswith("/api/") else None):
+        if self.headers.get("Authorization") != (API.auth if path.startswith("/api/") else None):
             ERRORS.append(path)
             self.send_error(401)
             return
@@ -82,11 +84,11 @@ class API(BaseHTTPRequestHandler):
                 "users/6.json": {"user": dict(user_id=6, user_email="omit-me", user_full_name="User")},
             }
             if path == "/api/cases/10/changelog.json":
-                event["value"] = {"x": 1, "list": [3, 4]}
+                event["value"] = {"x": NESTED, "list": [3, 4]}
                 if q["page"] == ["2"]:
                     API.history_attempt += 1
                     if API.history_attempt == 1:
-                        event["value"] = {"list": [3, 4], "x": 1}
+                        event["value"] = {"list": [3, 4], "x": NESTED}
                     else:
                         event["value"] = "closed"
                 routes["cases/10/changelog.json"] = {"total_count": 2, "changelog": [event]}
@@ -135,12 +137,19 @@ def inspect(folder, fmt):
                             row[key] = json.loads(row[key])
                     rows.append(row)
             assert rows[1]["subject"] == "'=Subject"
+        for ticket in (rows[:2] if fmt == "jsonl" else rows[1:3]):
+            assert ticket["custom_fields"] == {"cf_1": NESTED}, ticket["custom_fields"]
+            if str(ticket["case_id"]) == "10":
+                assert ticket["history"][0]["value"]["x"] == NESTED
+            else:
+                assert ticket["history"] == []
         for key in ("sha256", "exported_at"):
             del m[key]
         return m, rows, json.loads(z.read("dictionaries.json"))
 
 
 def run(cmd, root, fmt):
+    API.auth = AUTH
     API.history_attempt = 0
     root.mkdir(mode=0o700)
     env = dict(os.environ, OMNIDESK_OUTPUT=str(root), OMNIDESK_HOST=HOST, OMNIDESK_API_KEY="test-only",
@@ -163,6 +172,34 @@ def run(cmd, root, fmt):
         assert not (job / "export.zip").exists()
         args += ["--resume=" + job.name]
         REQUESTS.clear()
+        state = (job / "state.json").read_bytes()
+        assert b"agent@example.invalid" not in state and b"test-only" not in state
+
+        def reject_resume(environment):
+            failed = subprocess.run(args, env=environment, capture_output=True, timeout=30)
+            assert failed.returncode and not REQUESTS, failed
+            assert not (job / "export.zip").exists()
+            assert (job / "state.json").read_bytes() == state
+
+        reject_resume(dict(env, OMNIDESK_EMAIL="other@example.invalid"))
+        if root.name.startswith("go-"):
+            assert json.loads(state)["days"][0]["tickets"] == 2
+            day = job / "day-2025-01-01"
+            original = day.read_bytes()
+            day.unlink()
+            reject_resume(env)
+            # Even a replacement with a valid internal checksum must fail.
+            day.write_bytes(hashlib.sha256(b"[]").hexdigest().encode() + b"\n[]")
+            reject_resume(env)
+            rows = json.loads(original.split(b"\n", 1)[1])
+            rows[0]["subject"] = "changed"
+            changed = json.dumps(rows).encode()
+            day.write_bytes(hashlib.sha256(changed).hexdigest().encode() + b"\n" + changed)
+            reject_resume(env)
+            assert (job / "case-10").is_file()
+            day.write_bytes(original)
+        env["OMNIDESK_API_KEY"] = "rotated-test-key"
+        API.auth = "Basic " + base64.b64encode(b"agent@example.invalid:rotated-test-key").decode()
     result = subprocess.run(args, env=env, capture_output=True, timeout=30)
     assert result.returncode == 0 and not result.stderr, result
     assert not ERRORS, ERRORS

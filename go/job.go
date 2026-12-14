@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -88,12 +89,18 @@ func (j *job) estimate() {
 
 // Each finished day and ticket is an atomic checkpoint. A torn temporary file
 // never becomes a source of records for a resumed job.
-func savePart(path string, v any) {
-	b := encode(v)
-	atomic(path, append([]byte(hash(b)+"\n"), b...))
+func savePart(path string, v any) string {
+	body := encode(v)
+	checksum := hash(body)
+	atomic(path, append([]byte(checksum+"\n"), body...))
+	return checksum
 }
 
 func loadPart(path string, v any) bool {
+	return readPart(path, v, "")
+}
+
+func readPart(path string, v any, expected string) bool {
 	b, e := os.ReadFile(path)
 	if os.IsNotExist(e) {
 		return false
@@ -101,22 +108,50 @@ func loadPart(path string, v any) bool {
 	check(e)
 	checksum, body, ok := bytes.Cut(b, []byte("\n"))
 	require(ok && string(checksum) == hash(body), "checkpoint checksum mismatch")
+	if expected != "" {
+		require(string(checksum) == expected, "day index does not match checkpoint")
+	}
 	check(decoder(bytes.NewReader(body)).Decode(v))
 	return true
 }
 
-func (j *job) index() []string {
+type dayCheckpoint struct {
+	Date   string `json:"date"`
+	Count  int    `json:"tickets"`
+	Digest string `json:"sha256"`
+}
+
+type exportState struct {
+	Signature string          `json:"go_v2"`
+	Days      []dayCheckpoint `json:"days"`
+}
+
+func (j *job) readDay(day dayCheckpoint) []object {
+	path := j.path("day-" + day.Date)
+	var tickets []object
+	require(len(day.Digest) == 64, "missing day index checksum")
+	require(readPart(path, &tickets, day.Digest), "missing saved day index")
+	require(len(tickets) == day.Count, "day index does not match checkpoint")
+	return tickets
+}
+
+func (j *job) index(state *exportState) []string {
 	j.stage = "index"
 	j.event("INFO", "INDEX_START")
 	var parts []string
 	seen := map[string]bool{}
-	for day := date(j.From); !day.After(date(j.To)); day = day.AddDate(0, 0, 1) {
-		filename := j.path("day-" + day.Format(time.DateOnly))
+	end := date(j.To)
+	n := 0
+	for day := date(j.From); !day.After(end); day = day.AddDate(0, 0, 1) {
+		name := day.Format(time.DateOnly)
 		var tickets []object
-		if !loadPart(filename, &tickets) {
+		committed := n < len(state.Days)
+		if committed {
+			checkpoint := state.Days[n]
+			require(checkpoint.Date == name, "unexpected day in saved index")
+			tickets = j.readDay(checkpoint)
+		} else {
 			tickets = j.cases(day.Unix(), day.Unix()+86399)
-			j.space(int64(len(encode(tickets))) + 128)
-			savePart(filename, tickets)
 		}
 		for _, t := range tickets {
 			key := str(id(t["case_id"]))
@@ -124,18 +159,28 @@ func (j *job) index() []string {
 			seen[key] = true
 			parts = append(parts, j.path("case-"+key))
 		}
+		if !committed {
+			// Publish the day before advancing state. A crash in between leaves an
+			// uncommitted day that may safely be fetched again before collection starts.
+			path := j.path("day-" + name)
+			j.space(int64(len(encode(tickets))) + 128)
+			checksum := savePart(path, tickets)
+			state.Days = append(state.Days, dayCheckpoint{Date: name, Count: len(tickets), Digest: checksum})
+			atomic(j.path("state.json"), encode(state))
+		}
+		n++
 	}
+	require(n == len(state.Days), "unexpected days in saved index")
 	j.event("INFO", "INDEX_DONE", " tickets=", len(parts))
 	return parts
 }
 
-func (j *job) collect(parts []string, d dictionaries) {
+func (j *job) collect(parts []string, days []dayCheckpoint, d dictionaries) {
 	start := time.Now()
 	done, added := 0, 0
 	j.event("INFO", "EXPORT_START", " total=", len(parts))
-	for day := date(j.From); !day.After(date(j.To)); day = day.AddDate(0, 0, 1) {
-		var tickets []object
-		require(loadPart(j.path("day-"+day.Format(time.DateOnly)), &tickets), "missing index")
+	for _, day := range days {
+		tickets := j.readDay(day)
 		for _, t := range tickets {
 			path := parts[done]
 			var full object
@@ -167,15 +212,18 @@ var temporaryName = regexp.MustCompile(`^(case-[0-9]+|day-[0-9]{4}-[0-9]{2}-[0-9
 
 func (j *job) export() {
 	j.stage = "initialize"
-	state := j.path("state.json")
-	signature := hash(encode(j.config))
+	statePath := j.path("state.json")
+	// Email identifies the API principal. Rotating its secret is safe.
+	signature := hash(encode([]any{j.config, j.email}))
+	state := exportState{Signature: signature, Days: []dayCheckpoint{}}
 	require(!exists(j.path("manifest.json")), "export already complete")
 	if j.resume != "" {
-		var previous object
-		stateJSON, err := os.ReadFile(state)
+		var previous exportState
+		stateJSON, err := os.ReadFile(statePath)
 		check(err)
-		check(decoder(bytes.NewReader(stateJSON)).Decode(&previous))
-		require(previous["go_v1"] == signature, "use original client and options to resume")
+		check(json.Unmarshal(stateJSON, &previous))
+		require(previous.Signature == signature && previous.Days != nil, "use original client, account and options to resume or start a new export")
+		state = previous
 		j.event("INFO", "RESTORE")
 		// Free space held by incomplete packaging, retaining only checkpoints.
 		for _, name := range strings.Fields("export.zip export.zip.tmp attachments.tar tickets.csv messages.csv tickets.jsonl dictionaries.json readme.md export.snapshot.log") {
@@ -184,12 +232,12 @@ func (j *job) export() {
 			}
 		}
 	} else {
-		atomic(state, encode(object{"go_v1": signature}))
+		atomic(statePath, encode(state))
 	}
 	j.space(0)
-	parts := j.index()
+	parts := j.index(&state)
 	d := newDict()
-	j.collect(parts, d)
+	j.collect(parts, state.Days, d)
 	missing := map[string][]any{}
 	if j.on("dictionaries") {
 		missing = j.loadDict(d)

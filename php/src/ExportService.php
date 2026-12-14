@@ -542,18 +542,22 @@ final class ExportService
         return false;
     }
 
-    private function normalizeHistoryKeys(array $value): array
+    private function normalizeHistoryKeys(mixed $value): mixed
     {
-        if ($value && array_keys($value) !== range(0, count($value) - 1)) {
+        $object = $value instanceof \stdClass;
+        if ($object) {
+            $value = (array)$value;
+        } elseif (!is_array($value)) {
+            return $value;
+        }
+        if ($object || !array_is_list($value)) {
             ksort($value, SORT_STRING);
         }
         foreach ($value as $key => $item) {
-            if (is_array($item)) {
-                $value[$key] = $this->normalizeHistoryKeys($item);
-            }
+            $value[$key] = $this->normalizeHistoryKeys($item);
         }
 
-        return $value;
+        return $object ? (object)$value : $value;
     }
 
     private function history(int $id, array $customFields, ExportLog $log): array
