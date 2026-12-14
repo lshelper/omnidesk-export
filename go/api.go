@@ -119,7 +119,8 @@ func (j *job) get(target string, attachment bool, consume func(io.Reader) error)
 		time.Sleep(time.Until(j.next))
 		req, e := http.NewRequest("GET", target, nil)
 		require(e == nil, "invalid request")
-		if !attachment || sameAccountOrigin(req.URL.Host, j.Host) {
+		accountRequest := !attachment || sameAccountOrigin(req.URL.Host, j.Host)
+		if accountRequest {
 			req.SetBasicAuth(j.email, j.key)
 		}
 		start := time.Now()
@@ -139,7 +140,7 @@ func (j *job) get(target string, attachment bool, consume func(io.Reader) error)
 			status = r.StatusCode
 			func() {
 				defer r.Body.Close()
-				if !attachment {
+				if accountRequest {
 					j.limits(r, start)
 				}
 				if status == 200 {
@@ -161,7 +162,7 @@ func (j *job) get(target string, attachment bool, consume func(io.Reader) error)
 		}
 		j.event("WARN", "HTTP_RETRY", " status=", status, " attempt=", attempt)
 		backoff := time.Second << (attempt - 1)
-		if attachment {
+		if !accountRequest {
 			// A file server's retry delay applies only to this download.
 			if r != nil {
 				wait := retryAfter(r)

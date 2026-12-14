@@ -45,6 +45,8 @@ class API(BaseHTTPRequestHandler):
     invalid_text = None
     message_case = 11
     block_zip = None
+    quota_test = False
+    resume_at = None
     timeout_once = False
     estimate = False
     history_attempt = 0
@@ -56,6 +58,10 @@ class API(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         q = parse_qs(urlsplit(self.path).query)
         REQUESTS.append(path)
+        if API.resume_at is not None:
+            if time.monotonic() < API.resume_at:
+                ERRORS.append("ignored attachment quota")
+            API.resume_at = None
         if path == "/api/staff.json" and API.block_zip is not None:
             job, = API.block_zip.glob("????????????????")
             (job / "export.zip.tmp").mkdir()
@@ -138,6 +144,10 @@ class API(BaseHTTPRequestHandler):
             self.send_header("api_calls_left", "0")
         else:
             self.send_header("rate_limit_per_minute", "1500")
+            if API.quota_test and path.startswith("/files/1/"):
+                API.resume_at = time.monotonic() + 0.95
+                self.send_header("api_calls_left", "0")
+                self.send_header("retry_after", "1")
         self.end_headers()
         self.wfile.write(data)
 
@@ -221,6 +231,7 @@ def run(cmd, root, fmt):
             invalid_rate = ["--rpm=" + value if arg == "--rpm=100%" else arg for arg in args]
             invalid = subprocess.run([*invalid_rate, "--estimate=1"], env=env, capture_output=True, timeout=10)
             assert invalid.returncode and not REQUESTS, invalid
+    API.quota_test = fmt == "csv"
     API.estimate = fmt == "estimate"
     API.retry_at = 0 if fmt == "metadata" else None
     API.timeout_once = fmt == "metadata"

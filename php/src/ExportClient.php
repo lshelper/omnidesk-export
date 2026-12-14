@@ -208,7 +208,7 @@ final class ExportClient
         $path = str_replace([' ', '#'], ['%20', '%23'], $parts[2]);
         $url = 'https://' . $parts[1] . '/' . $path . $parts[3];
 
-        return $this->request($url, 'attachment', $options, null, $size);
+        return $this->request($url, 'attachment', $options, null, $size, $sameOrigin);
     }
 
     private function attachmentSink(int $size): StreamInterface
@@ -236,8 +236,14 @@ final class ExportClient
     }
 
     /** @return array|StreamInterface */
-    private function request(string $path, string $context, array $options, ?string $key, ?int $attachmentSize = null)
-    {
+    private function request(
+        string $path,
+        string $context,
+        array $options,
+        ?string $key,
+        ?int $attachmentSize = null,
+        bool $accountRequest = true
+    ) {
         for ($attempt = 0; $attempt < 4; $attempt++) {
             $delay = $this->nextRequest - microtime(true);
             if ($delay > 0) {
@@ -272,7 +278,7 @@ final class ExportClient
                 }
                 $response = $this->send($path, $options);
                 $status = $response->getStatusCode();
-                if ($attachmentSize === null) {
+                if ($accountRequest) {
                     $this->applyLimits($response, $status, $started);
                     $this->saveRateState();
                 } elseif ($status >= 400) {
@@ -309,7 +315,7 @@ final class ExportClient
             $backoff = max($fileWait, 2 ** $attempt + random_int(0, 1000) / 1000);
             $this->nextRequest = max($this->nextRequest, microtime(true) + $backoff);
             // Keep file server delays local to this download.
-            if ($attachmentSize === null) {
+            if ($accountRequest) {
                 $this->saveRateState();
             }
             if ($this->log && $attempt < 3) {
