@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 func (j *job) setRate() {
@@ -215,6 +216,8 @@ func (j *job) json(path string) []byte {
 		b, e = io.ReadAll(io.LimitReader(r, (128<<20)+1))
 		return e
 	})
+	// encoding/json silently replaces malformed UTF-8 with U+FFFD.
+	require(utf8.Valid(b), "invalid UTF-8 in API JSON")
 	require(len(b) <= 128<<20 && json.Valid(b), "invalid API JSON or response too large")
 	return b
 }
