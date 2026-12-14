@@ -17,6 +17,8 @@ const ticketKeys = "case_id created_at channel group_id status subject case_numb
 const messageKeys = "case_id message_id created_at sent_at author note content staff_id user_id rating rating_comment rated_staff_id"
 const nameKeys = "language_name rated_staff_name group_name channel_name label_names staff_name status_name priority_name rating_name"
 
+var decimalMinutes = regexp.MustCompile(`^[0-9]+([.][0-9]+)?$`)
+
 func parseTime(v any) (time.Time, bool) {
 	t, e := time.Parse(time.RFC1123Z, str(v))
 	return t, e == nil && t.Format(time.RFC1123Z) == str(v)
@@ -90,8 +92,11 @@ func (j *job) ticket(row object, from, to int64) object {
 		}
 	}
 	if v := t["first_response_speed"]; v != nil {
+		if text, ok := v.(string); ok {
+			require(decimalMinutes.MatchString(text), "invalid first_response_speed")
+		}
 		n, e := strconv.ParseFloat(str(v), 64)
-		require(e == nil && n >= 0 && !math.IsInf(n, 0), "invalid response speed")
+		require(e == nil && n >= 0 && !math.IsInf(n, 0), "invalid first_response_speed")
 		t["first_response_speed"] = n
 	}
 	if j.on("metadataOnly") {

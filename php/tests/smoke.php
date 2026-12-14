@@ -1233,7 +1233,7 @@ try {
         'closed_at' => ['yesterday', 'Sat, 31 Feb 2024 00:00:00 +0000'],
         'case_number' => [123, "bad\nnumber"],
         'labels' => [[4, true], [4, 0], [4, 'broken']],
-        'first_response_speed' => [true, 'unknown', '-1', -0.5, '2,5', str_repeat('9', 400)],
+        'first_response_speed' => [true, 'unknown', '-1', -0.5, '2,5', '1e2', '1_0', '0x1p3', str_repeat('9', 400)],
     ] as $field => $values) {
         foreach ($values as $index => $value) {
             $job = "$dir/bad-$field-$index";

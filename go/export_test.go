@@ -102,6 +102,21 @@ func TestAttachmentPrefix(t *testing.T) {
 	}
 }
 
+func TestResponseSpeedStrings(t *testing.T) {
+	j := job{}
+	row := object{"case_id": 1, "created_at": time.Unix(1, 0).UTC().Format(time.RFC1123Z)}
+	for _, value := range []string{"1e2", "1_0", "0x1p3", "-1", "2,5", " 1", ".5"} {
+		row["first_response_speed"] = value
+		expectFailure(t, "first_response_speed", func() { j.ticket(row, 0, 10) })
+	}
+	for value, expected := range map[string]float64{"0": 0, "2.5": 2.5, "01.25": 1.25} {
+		row["first_response_speed"] = value
+		if j.ticket(row, 0, 10)["first_response_speed"] != expected {
+			t.Fatalf("incorrect response speed for %q", value)
+		}
+	}
+}
+
 func TestCheckpoint(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "case-42")
 	j := job{dir: filepath.Dir(path)}
