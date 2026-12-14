@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -164,6 +165,7 @@ type attachment struct {
 	mime   any
 	target string
 	inline bool
+	mail   bool
 }
 
 func (j *job) prepareAttachments(caseID, messageID string, raw any) []attachment {
@@ -207,9 +209,9 @@ func (j *job) download(caseID, messageID string, items []attachment) []object {
 		limit := item.size
 		target, err := url.Parse(item.target)
 		check(err)
-		mail := item.name == "email_html_version.html" && item.mime == "text/html" &&
+		item.mail = item.name == "email_html_version.html" && item.mime == "text/html" &&
 			sameAccountOrigin(target.Host, j.Host) && strings.HasPrefix(target.EscapedPath(), "/attachment/")
-		if mail {
+		if item.mail {
 			limit += mailAllowance
 		}
 		if item.inline {
@@ -231,6 +233,15 @@ func (j *job) download(caseID, messageID string, items []attachment) []object {
 		out = append(out, meta)
 	}
 	return out
+}
+
+var htmlElement = regexp.MustCompile("(?i)<[a-z][a-z0-9:-]*(?:\\s[^<>]*)?/?>")
+
+// Match an error heading or page, not an error quoted in a support email.
+var unavailablePage = regexp.MustCompile("(?i)<(?:html|title|body|h1)\\b[^>]*>\\s*(?:Файл недоступен|File not available|File unavailable)\\s*</(?:html|title|body|h1)>")
+
+func validMailResponse(prefix []byte, mime string, disposition bool) bool {
+	return disposition && mime == "text/html" && htmlElement.Match(prefix) && !unavailablePage.Match(prefix)
 }
 
 func (j *job) storeBlob(item attachment, base string, limit int64, meta object) {
@@ -287,10 +298,18 @@ func (j *job) storeBlob(item attachment, base string, limit int64, meta object) 
 			meta["mime_type"] = mime
 			meta["file_size"] = actual
 		}
+	} else if !item.mail && actual == item.size && mime == "text/html" && unavailablePage.Match(prefix) {
+		meta["actual_size"] = actual
+		reason = "attachment_unavailable"
+	} else if item.mail && !validMailResponse(prefix, mime, disposition) {
+		meta["actual_size"] = actual
+		reason = "invalid_mail_response"
+		if actual != item.size {
+			reason = "size_mismatch"
+		}
 	} else if actual != item.size {
 		meta["actual_size"] = actual
-		if actual > item.size && actual <= limit && disposition && mime == "text/html" &&
-			!strings.Contains(string(prefix), "Файл недоступен") && match("(?i)<(html|div|p|body|table|span|br|a)([[:space:]>])", string(prefix)) {
+		if item.mail && actual > item.size && actual <= limit {
 			meta["size_mismatch"] = true
 			ext = ".html.blocked"
 			j.event("INFO", "ATTACHMENT_SIZE_MISMATCH_SAVED", " ", j.stage, " expected=", item.size, " actual=", actual)

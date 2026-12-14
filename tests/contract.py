@@ -32,7 +32,18 @@ CASE = dict(case_id=10, case_number="010", created_at=DATE, group_id=4, status="
             channel_source="test", deleted=False, spam=0)
 INLINE = "/attachment/download/" + "a" * 32 + "/5/image.png"
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
-MAIL = b"<div>Full original message</div>"
+MAIL = "<div>Вижу ошибку «Файл недоступен». Как открыть?</div>".encode()
+PERCENT_IMAGE = INLINE.replace("/5/image.png", "/11/100%25.png")
+MAIL_CASES = {
+    4: (MAIL, 8, True),
+    6: (MAIL, 8, False),
+    12: (b"<strong>Message</strong>", 8, True),
+    13: (b"<html><body>File not available</body></html>", 8, True),
+    14: ("<html>Файл недоступен</html>".encode(), None, True),
+    15: (MAIL, None, False),
+    16: (MAIL, None, True),
+    17: (b"<html><title>File unavailable</title></html>", None, False),
+}
 DATA = {1: b"hello world", 2: b"MZtest", 3: b"wrong-size"}
 REQUESTS = []
 ERRORS = []
@@ -102,6 +113,7 @@ class API(BaseHTTPRequestHandler):
             API.timeout_once = False
             self.send_error(408)
             return
+        mail = next((v for k, v in MAIL_CASES.items() if path == f"/attachment/{k}/mail"), None)
         if path == INLINE.replace("/5/", "/8/"):
             self.send_error(404)
             return
@@ -110,10 +122,10 @@ class API(BaseHTTPRequestHandler):
             return
         if path == INLINE.replace("/5/", "/10/"):
             data = MAIL
-        elif path == INLINE:
+        elif path in (INLINE, PERCENT_IMAGE):
             data = PNG
-        elif path in ("/attachment/4/mail", "/attachment/6/mail"):
-            data = MAIL
+        elif mail:
+            data = mail[0]
         elif path.startswith(("/files/", "/attachment/")):
             assert self.path.endswith("a%20b%231?sig=private")
             data = DATA[int(path.split("/")[2])]
@@ -130,9 +142,11 @@ class API(BaseHTTPRequestHandler):
                 for i, name in enumerate(["note.txt", "run.exe", "wrong.txt"], 1)]
             items[0].update(API.attachment_override)
             if API.mail_test:
-                for file_id in (4, 6):
+                for file_id, (payload, size, _) in MAIL_CASES.items():
                     items.append(dict(file_id=file_id, file_name="email_html_version.html", mime_type="text/html",
-                                      file_size=8, url=f"https://faq.invalid/attachment/{file_id}/mail"))
+                                      file_size=len(payload) if size is None else size,
+                                      url=f"https://faq.invalid/attachment/{file_id}/mail"))
+                items[-1].update(file_name="scan.pdf", mime_type="application/pdf")
             user = dict(case_id="10", message_id=1, note=False, user_id=6, created_at=DATE, attachments=items,
                         content_html="<p>Hi &amp; welcome</p><script>hidden</script><div>Line 2</div>"
                                      "<blockquote>First</blockquote><blockquote>Second</blockquote>"
@@ -147,6 +161,8 @@ class API(BaseHTTPRequestHandler):
                     f'<img src="{INLINE.replace("/5/", "/8/")}">'
                     f'<img src="{INLINE.replace("/5/", "/9/")}">'
                     f'<img src="{INLINE.replace("/5/", "/10/")}">'
+                    f'<img src="{PERCENT_IMAGE}">'
+                    f'<img src="{PERCENT_IMAGE.replace("/11/100%25", "/18/100%252F")}">'
                     '<img src="/api/users/6.json">'
                 )
             staff = dict(message_id=2, note=False, staff_id=8, content="Reply", sent_at=SENT,
@@ -189,11 +205,11 @@ class API(BaseHTTPRequestHandler):
             if path == "/api/cases/11/messages.json" and API.invalid_text:
                 data = data.replace(b'"message_id": 4', b'"message_id": 4, "content": "Re' + API.invalid_text + b'ply"')
         self.send_response(200)
-        if path == INLINE:
+        if path in (INLINE, PERCENT_IMAGE):
             self.send_header("Content-Type", "image/png")
-        if path in ("/attachment/4/mail", "/attachment/6/mail"):
+        if mail:
             self.send_header("Content-Type", "text/html;charset=UTF-8")
-            if path == "/attachment/4/mail":
+            if mail[2]:
                 self.send_header("Content-Disposition", "attachment; filename=email_html_version.html")
         gate = API.body_gate if path.startswith("/attachment/1/") else None
         if gate or API.missing_limit:
@@ -718,21 +734,32 @@ def check_mail(cmd, root):
     result = subprocess.run(args, env=env, capture_output=True, timeout=30)
     API.mail_test = False
     assert result.returncode == 0, result
-    assert REQUESTS.count(INLINE) == 1
+    assert REQUESTS.count(INLINE) == REQUESTS.count(PERCENT_IMAGE) == 1
     with ZipFile(next(root.glob("*/export.zip"))) as z:
         stats = json.loads(z.read("manifest.json"))["statistics"]
-        assert stats["inline_images"] == stats["attachments_size_mismatch_saved"] == 1, stats
-        assert stats["attachments_skipped"] == 5 and stats["attachments"] == 4
+        assert stats["inline_images"] == stats["attachments_size_mismatch_saved"] == 2, stats
+        assert stats["attachments_skipped"] == 9 and stats["attachments"] == 7, stats
         rows = json.loads(z.read("tickets.jsonl").splitlines()[0])["messages"][0]["attachments"]
-        assert rows[6]["error"] == "inline_not_found" and rows[6]["http_status"] == 404
-        assert rows[7]["error"] == "inline_not_found" and rows[7]["http_status"] == 410
-        assert rows[8]["error"] == "invalid_inline_image" and rows[8]["path"] is None
-        assert len(rows) == 9 and rows[3]["size_mismatch"] and rows[3]["actual_size"] == len(MAIL)
-        assert rows[3]["file_size"] == 8 and rows[4]["error"] == "size_mismatch"
-        assert rows[5]["inline"] and rows[5]["file_size"] == len(PNG)
+        by_id = {row["file_id"]: row for row in rows}
+        assert len(rows) == len(by_id) == 16
+        assert by_id[17]["error"] == "attachment_unavailable" and by_id[17]["path"] is None
+        for file_id, status in [(8, 404), (9, 410)]:
+            assert by_id[file_id]["error"] == "inline_not_found" and by_id[file_id]["http_status"] == status
+        assert by_id[10]["error"] == "invalid_inline_image" and by_id[10]["path"] is None
+        for file_id in (4, 12):
+            assert by_id[file_id]["size_mismatch"] and by_id[file_id]["actual_size"] == len(MAIL_CASES[file_id][0])
+            assert by_id[file_id]["file_size"] == 8
+        for file_id in (6, 13):
+            assert by_id[file_id]["error"] == "size_mismatch"
+        for file_id in (14, 15):
+            assert by_id[file_id]["error"] == "invalid_mail_response" and by_id[file_id]["path"] is None
+        assert by_id[5]["inline"] and by_id[5]["file_size"] == len(PNG)
+        assert by_id[11]["inline"] and by_id[11]["file_name"] == "100%.png"
         assert b"ATTACHMENT_SIZE_MISMATCH_SAVED" in z.read("export.snapshot.log")
         with tarfile.open(fileobj=io.BytesIO(z.read("attachments.tar"))) as tar:
-            assert tar.extractfile("10/1/4.html.blocked").read() == MAIL
+            for file_id in (4, 12, 16):
+                assert tar.extractfile(f"10/1/{file_id}.html.blocked").read() == MAIL_CASES[file_id][0]
+            assert tar.extractfile("10/1/11.png").read() == PNG
             assert tar.extractfile("10/1/5.png").read() == PNG
         return rows
 

@@ -50,6 +50,7 @@ final class AttachmentArchive
                 && $client->accountAttachment($item['url'], $host);
             $limit = $mail ? $size + self::MAIL_ALLOWANCE : $size;
             $files[$id] = [
+                'mail' => $mail,
                 'limit' => $limit,
                 'file_name' => $item['file_name'],
                 'file_size' => $size,
@@ -82,7 +83,7 @@ final class AttachmentArchive
             }
             $path = rawurldecode((string)parse_url($src, PHP_URL_PATH));
             if (!preg_match('~^/attachment/download/(?<token>[0-9a-f]{32})/(?<id>[1-9][0-9]{0,18})/(?<name>[^/]+[.](?:png|jpe?g|gif|webp))$~iD', $path, $parts)
-                || preg_match('/[\x00-\x1f\x7f]/', $path) || strpbrk($path, "\\%") !== false
+                || preg_match('/[\x00-\x1f\x7f]|%[0-9a-f]{2}/i', $path) || str_contains($path, "\\")
                 || !mb_check_encoding($path, 'UTF-8')) {
                 continue;
             }
@@ -99,6 +100,24 @@ final class AttachmentArchive
                 'download' => $client->prepareDownload($url, $host, self::INLINE_LIMIT),
             ];
         }
+    }
+
+    private static function validMailResponse(string $prefix, ?string $type, ?string $disposition): bool
+    {
+        if ($type !== 'text/html' || $disposition !== 'attachment'
+            || !preg_match('~<[a-z][a-z0-9:-]*(?:\s[^<>]*)?/?>~i', $prefix)) {
+            return false;
+        }
+        return !self::unavailablePage($prefix);
+    }
+
+    private static function unavailablePage(string $prefix): bool
+    {
+        // A customer can quote the error in a support email.
+        return (bool)preg_match(
+            '~<(?:html|title|body|h1)\b[^>]*>\s*(?:Файл недоступен|File not available|File unavailable)\s*</(?:html|title|body|h1)>~i',
+            $prefix
+        );
     }
 
     public function add(
@@ -158,12 +177,17 @@ final class AttachmentArchive
                         $files[$id]['file_size'] = $actual;
                         $size = $actual;
                     }
+                } elseif (empty($item['mail']) && $actual === $size && $type === 'text/html'
+                    && self::unavailablePage($prefix)) {
+                    $files[$id]['actual_size'] = $actual;
+                    $reason = 'attachment_unavailable';
+                } elseif (!empty($item['mail'])
+                    && !self::validMailResponse($prefix, $type, $body->getMetadata('disposition'))) {
+                    $files[$id]['actual_size'] = $actual;
+                    $reason = $actual === $size ? 'invalid_mail_response' : 'size_mismatch';
                 } elseif ($actual !== null && $actual !== $size) {
                     $files[$id]['actual_size'] = $actual;
-                    if ($actual > $size && $actual <= $item['limit'] && $type === 'text/html'
-                        && $body->getMetadata('disposition') === 'attachment'
-                        && !str_contains($prefix, 'Файл недоступен')
-                        && preg_match('~<(html|div|p|body|table|span|br|a)([[:space:]>])~i', $prefix)) {
+                    if (!empty($item['mail']) && $actual > $size && $actual <= $item['limit']) {
                         $files[$id]['size_mismatch'] = true;
                         $extension = '.html.blocked';
                         $this->log->event('ATTACHMENT_SIZE_MISMATCH_SAVED', $context + [

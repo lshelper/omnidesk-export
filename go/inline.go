@@ -60,7 +60,8 @@ func (j *job) inlineImage(src string) (attachment, bool) {
 		}
 	}
 	parts := inlinePath.FindStringSubmatch(u.Path)
-	if parts == nil || strings.ContainsAny(u.Path, "\\%") || match("[[:cntrl:]]", u.Path) || !utf8.ValidString(u.Path) {
+	if parts == nil || strings.Contains(u.Path, "\\") ||
+		match("[[:cntrl:]]|%[0-9a-fA-F]{2}", u.Path) || !utf8.ValidString(u.Path) {
 		return attachment{}, false
 	}
 	id, err := strconv.Atoi(parts[1])
