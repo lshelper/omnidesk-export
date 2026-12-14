@@ -40,6 +40,18 @@ var extensions = map[string]string{
 	"application/gzip":            "gz",
 }
 
+const prefixLimit = 65536
+
+// Include the rest of a UTF-8 character crossing the sample boundary.
+// Invalid bytes and incomplete characters at EOF still reach utf8.Valid.
+func attachmentPrefix(data []byte) []byte {
+	end := min(len(data), prefixLimit)
+	for end < len(data) && end < prefixLimit+utf8.UTFMax-1 && !utf8.RuneStart(data[end]) {
+		end++
+	}
+	return data[:end]
+}
+
 func suffix(name, mime string, prefix []byte) string {
 	ext := filepath.Ext(name)
 	if ext != "" && !match("^[.][A-Za-z0-9]{1,16}$", ext) {
@@ -138,11 +150,11 @@ func (j *job) storeBlob(target, base string, size int64, meta object) {
 		j.event("WARN", "ATTACHMENT_SKIPPED", " ", j.stage, " reason=size_mismatch expected=", size, " actual=", actual)
 		return
 	}
-	prefix := make([]byte, min(size, 65536))
+	prefix := make([]byte, min(size, prefixLimit+utf8.UTFMax-1))
 	_, e = f.ReadAt(prefix, 0)
 	check(e)
 	check(f.Close())
-	path := base + suffix(str(meta["file_name"]), str(meta["mime_type"]), prefix)
+	path := base + suffix(str(meta["file_name"]), str(meta["mime_type"]), attachmentPrefix(prefix))
 	meta["path"] = path
 	meta["_sha256"] = digest(f.Name())
 	check(os.Rename(f.Name(), j.path("blob-"+hash([]byte(path)))))

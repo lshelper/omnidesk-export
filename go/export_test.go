@@ -67,6 +67,22 @@ func TestProjectedSeconds(t *testing.T) {
 	}
 }
 
+func TestAttachmentPrefix(t *testing.T) {
+	base := strings.Repeat("a", prefixLimit-1)
+	for _, tail := range []string{"Я", "界", "🙂"} {
+		sample := attachmentPrefix([]byte(base + tail + "more"))
+		if string(sample) != base+tail || suffix("memo.txt", "text/plain", sample) != ".txt" {
+			t.Fatalf("split valid UTF-8 character %q", tail)
+		}
+	}
+	for _, tail := range []string{"\xd0", "\xf0\x9f", "\xffmore", "\xd0x", "\x00more"} {
+		sample := attachmentPrefix([]byte(base + tail))
+		if suffix("memo.txt", "text/plain", sample) != ".txt.blocked" {
+			t.Fatalf("accepted invalid text ending in %q", tail)
+		}
+	}
+}
+
 func TestCheckpoint(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "case-42")
 	savePart(path, object{"case_id": 42})
