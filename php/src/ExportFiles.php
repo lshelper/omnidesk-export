@@ -23,12 +23,21 @@ final class ExportFiles
     private $initialCount;
     private $initialWait;
 
-    public function __construct(string $directory, array $options, ?ExportLog $log = null, int $minFreeGb = 5)
-    {
+    public function __construct(
+        string $directory,
+        array $options,
+        ?ExportLog $log = null,
+        int $minFreeGb = 5,
+        bool $createDirectory = false
+    ) {
         $this->dir = $directory;
         $this->format = $options['format'];
         $this->rateState = new ExportRateState(dirname($directory), $options['host']);
         try {
+            // Hold the same account lock from directory creation through publication.
+            if ($createDirectory && !mkdir($directory, 0700)) {
+                throw new RuntimeException('Cannot create export');
+            }
             $this->log = $log ?? new ExportLog();
             $this->log->open($directory, $options);
             $this->disk = new ExportDisk($directory, $minFreeGb, $this->log);

@@ -199,10 +199,16 @@ final class ExportCommand
                 return 0;
             }
 
-            $directory = $this->directory($root, $resume);
-            echo "Directory: $directory\n";
+            $directory = $this->directoryPath($root, $resume);
             try {
-                $service->run($directory, $options, $progress, (int)$logInterval, (int)$minFreeGb);
+                $service->run(
+                    $directory,
+                    $options,
+                    $progress,
+                    (int)$logInterval,
+                    (int)$minFreeGb,
+                    createDirectory: $resume === null
+                );
             } finally {
                 if ($interactive) {
                     echo PHP_EOL;
@@ -241,7 +247,7 @@ final class ExportCommand
         return $root;
     }
 
-    private function directory(string $root, ?string $resume): string
+    private function directoryPath(string $root, ?string $resume): string
     {
         if ($resume !== null) {
             if (!preg_match('/^[a-f0-9]{16}$/D', $resume) || is_link("$root/$resume") || !is_file("$root/$resume/state.json")) {
@@ -258,11 +264,6 @@ final class ExportCommand
             return "$root/$resume";
         }
 
-        $path = $root . '/' . bin2hex(random_bytes(8));
-        if (!mkdir($path, 0700)) {
-            throw new RuntimeException('Cannot create export');
-        }
-
-        return $path;
+        return $root . '/' . bin2hex(random_bytes(8));
     }
 }

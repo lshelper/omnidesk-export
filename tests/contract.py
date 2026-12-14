@@ -1,6 +1,7 @@
 """Run both real CLIs against a loopback-only synthetic TLS API."""
 import base64
 import csv
+import fcntl
 import hashlib
 import io
 import json
@@ -169,10 +170,19 @@ def run(cmd, root, fmt):
     else:
         args += ["--estimate=1"]
     if fmt == "jsonl":
+        lock = root / (".account-" + hashlib.sha256(HOST.encode()).hexdigest() + ".lock")
+        REQUESTS.clear()
+        with lock.open("a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            busy = subprocess.run(args, env=env, capture_output=True, timeout=30)
+            assert busy.returncode and b"already running" in busy.stderr.lower(), busy
+            assert b"Directory:" not in busy.stdout and not list(root.glob("????????????????")), busy
+            assert not REQUESTS
         API.fail_once = True
         result = subprocess.run(args, env=env, capture_output=True, timeout=30)
         assert result.returncode and not API.fail_once, result
         job, = root.glob("????????????????")
+        assert f"Directory: {job}".encode() in result.stdout, result
         assert not (job / "export.zip").exists()
         args += ["--resume=" + job.name]
         REQUESTS.clear()

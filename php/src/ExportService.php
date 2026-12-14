@@ -18,7 +18,8 @@ final class ExportService
         array $options,
         callable $progress,
         int $logInterval = 60,
-        int $minFreeGb = 5
+        int $minFreeGb = 5,
+        bool $createDirectory = false
     ): void
     {
         $options += ['dictionaries' => true, 'resolveNames' => false, 'attachments' => false];
@@ -49,7 +50,8 @@ final class ExportService
         $files = null;
         $success = false;
         try {
-            $files = new ExportFiles($directory, $options, $log, $minFreeGb);
+            $files = new ExportFiles($directory, $options, $log, $minFreeGb, $createDirectory);
+            $progress("Directory: $directory");
             $this->client->useRateState($files->rateState(), $progress, $log);
             if (!$files->hasIndex()) {
                 $log->stage('index');
