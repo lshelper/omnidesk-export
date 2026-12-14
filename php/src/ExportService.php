@@ -532,23 +532,32 @@ final class ExportService
 
     public static function firstStaffReplySeconds(array $messages): ?int
     {
-        $start = null;
+        // A scheduled reply may be sent after a later-created message.
+        $first = [];
+        $staffFirst = false;
         foreach ($messages as $message) {
-            if ($message['note'] || !in_array($message['author'], ['user', 'staff'], true)) {
+            $author = $message['author'];
+            if ($message['note'] || !in_array($author, ['user', 'staff'], true)) {
                 continue;
             }
-            $date = self::parseDate($message['created_at']);
+            $date = self::parseDate($message['sent_at'] ?? $message['created_at']);
             if (!$date) {
                 return null;
             }
-            if ($message['author'] === 'user') {
-                $start = $start ?? $date->getTimestamp();
-            } else {
-                return $start !== null && $date->getTimestamp() >= $start ? $date->getTimestamp() - $start : null;
+            $time = $date->getTimestamp();
+            if (!isset($first[$author]) || $time < $first[$author]) {
+                $first[$author] = $time;
+                if ($author === 'staff') {
+                    $staffFirst = !isset($first['user']) || $time < $first['user'];
+                }
             }
         }
+        if (!isset($first['staff'], $first['user']) || $first['staff'] < $first['user']
+            || ($first['staff'] === $first['user'] && $staffFirst)) {
+            return null;
+        }
 
-        return null;
+        return $first['staff'] - $first['user'];
     }
 
     private function historyPagesOverlap(array $previous, array $current): bool
@@ -676,9 +685,14 @@ final class ExportService
                 } elseif ($userId) {
                     $author = 'user';
                 }
+                $sent = $this->optionalValue($row, 'sent_at');
+                if ($sent !== null && !self::parseDate($sent)) {
+                    throw new RuntimeException("Invalid sent_at case=$id message=$messageId");
+                }
                 $message = [
                     'message_id' => $messageId,
                     'created_at' => $row['created_at'] ?? '',
+                    'sent_at' => $sent,
                     'author' => $author,
                     'note' => (int)$note,
                     'content' => $options['metadataOnly'] ? '' : $this->text($row),

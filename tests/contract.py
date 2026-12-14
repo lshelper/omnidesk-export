@@ -19,6 +19,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 DATE = "Wed, 01 Jan 2025 00:00:00 +0000"
+SENT = DATE.replace("00:00:00", "00:32:00")
 AUTH = "Basic " + base64.b64encode(b"agent@example.invalid:test-only").decode()
 NESTED = {"empty": {}, "map": {"0": "A", "1": "B"}, "items": [[], {}, {"ids": [2, 1]}]}
 NESTED["limits"] = [-(2**63), 2**63 - 1, 0, 1.25, {"ids": [2**64 - 1, -(2**63) - 1]}]
@@ -97,7 +98,7 @@ class API(BaseHTTPRequestHandler):
                                      "<blockquote>First</blockquote><blockquote>Second</blockquote>"
                                      "<pre>3</pre><pre>4</pre><pre>\n  a\n\n    <code>b &amp; c</code><br>  d</pre>"
                                      "<section>End</section>")
-            staff = dict(message_id=2, note=False, staff_id=8, content="Reply",
+            staff = dict(message_id=2, note=False, staff_id=8, content="Reply", sent_at=SENT,
                          created_at=DATE.replace("00:00:00", "00:02:00"))
             note = dict(message_id=3, note=True, staff_id=8, content="internal")
             if API.estimate:
@@ -146,7 +147,8 @@ def inspect(folder, fmt):
         assert not z.testzip()
         m = json.loads(z.read("manifest.json"))
         assert set(z.namelist()) == set(m["files"]) | {"manifest.json"}
-        assert m["schema_version"] == "1.4"
+        assert m["schema_version"] == "1.5"
+        assert b"sent_at" in z.read("readme.md") and b"1.5" in z.read("readme.md")
         for name in m["files"]:
             data = z.read(name)
             assert hashlib.sha256(data).hexdigest() == m["sha256"][name]
@@ -159,7 +161,10 @@ def inspect(folder, fmt):
         if fmt == "metadata":
             assert "dictionaries.json" not in z.namelist()
             assert b"Subject" not in z.read("tickets.jsonl")
-            return [json.loads(v) for v in z.read("tickets.jsonl").splitlines()]
+            rows = [json.loads(v) for v in z.read("tickets.jsonl").splitlines()]
+            assert rows[0]["messages"][1]["sent_at"] == SENT
+            assert rows[0]["first_staff_reply_seconds"] == 1920
+            return rows
         assert API.history_attempt == 2 and b"HISTORY_RETRY" in z.read("export.snapshot.log")
         assert m["statistics"]["attachments_skipped"] == 1
         with tarfile.open(fileobj=io.BytesIO(z.read("attachments.tar"))) as tar:
@@ -167,7 +172,9 @@ def inspect(folder, fmt):
             assert tar.extractfile("10/1/1.txt").read() == DATA[1]
         if fmt == "jsonl":
             rows = [json.loads(v) for v in z.read("tickets.jsonl").splitlines()]
-            assert rows[0]["first_staff_reply_seconds"] == 120
+            assert rows[0]["first_staff_reply_seconds"] == 1920
+            assert rows[0]["messages"][0]["sent_at"] is None
+            assert rows[0]["messages"][1]["sent_at"] == SENT
             assert rows[0]["messages"][0]["content"] == (
                 "Hi & welcome\nLine 2\nFirst\nSecond\n3\n4\n  a\n\n    b & c\n  d\nEnd"
             )
@@ -181,6 +188,8 @@ def inspect(folder, fmt):
                         if row.get(key):
                             row[key] = json.loads(row[key])
                     rows.append(row)
+            assert rows[1]["first_staff_reply_seconds"] == "1920"
+            assert rows[4]["sent_at"] == "" and rows[5]["sent_at"] == SENT
             assert rows[1]["subject"] == "'=Subject"
         for ticket in (rows[:2] if fmt == "jsonl" else rows[1:3]):
             assert ticket["custom_fields"] == {"cf_1": EXPECTED}, ticket["custom_fields"]
@@ -271,6 +280,16 @@ def run(cmd, root, fmt):
             assert (job / "state.json").read_bytes() == state
 
         journal = (job / "export.log").read_bytes()
+        legacy = json.loads(state)
+        if root.name.startswith("go-"):
+            legacy["go_v2"] = legacy.pop("go_v3")
+        else:
+            legacy["indexVersion"] = 9
+        (job / "state.json").write_text(json.dumps(legacy))
+        old = subprocess.run(args, env=env, capture_output=True, timeout=30)
+        assert old.returncode and b"incompatible" in old.stderr.lower() and not REQUESTS, old
+        assert (job / "export.log").read_bytes() == journal
+        (job / "state.json").write_bytes(state)
         reject_resume(dict(env, OMNIDESK_EMAIL="other@example.invalid"))
         changed = ["--labels=4" if arg == "--labels=3" else arg for arg in args]
         failed = subprocess.run(changed, env=env, capture_output=True, timeout=30)

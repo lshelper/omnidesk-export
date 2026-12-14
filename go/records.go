@@ -14,7 +14,7 @@ import (
 )
 
 const ticketKeys = "case_id created_at channel group_id status subject case_number closed_at labels priority rating staff_id first_response_speed user_id rated_staff_id rating_comment updated_at language_id deleted spam"
-const messageKeys = "case_id message_id created_at author note content staff_id user_id"
+const messageKeys = "case_id message_id created_at sent_at author note content staff_id user_id"
 const nameKeys = "language_name rated_staff_name group_name channel_name label_names staff_name status_name priority_name rating_name"
 
 func parseTime(v any) (time.Time, bool) {
@@ -236,9 +236,15 @@ func (j *job) messages(caseID string, estimate *attachmentEstimate, weight int) 
 		case user != nil && user != 0:
 			author = "user"
 		}
+		sent := opt(row["sent_at"])
+		if sent != nil {
+			_, ok := parseTime(sent)
+			require(ok, "invalid sent_at")
+		}
 		m := object{
 			"message_id": id(row["message_id"]),
 			"created_at": str(row["created_at"]),
+			"sent_at":    sent,
 			"note":       note,
 			"staff_id":   staff,
 			"user_id":    user,
@@ -266,27 +272,34 @@ func (j *job) messages(caseID string, estimate *attachmentEstimate, weight int) 
 }
 
 func reply(messages []object) any {
-	var start time.Time
+	// Creation order may differ from send order.
+	var user, staff time.Time
+	staffFirst := false
 	for _, m := range messages {
 		if m["note"] != 0 || (m["author"] != "staff" && m["author"] != "user") {
 			continue
 		}
-		t, ok := parseTime(m["created_at"])
+		value := m["sent_at"]
+		if value == nil {
+			value = m["created_at"]
+		}
+		t, ok := parseTime(value)
 		if !ok {
 			return nil
 		}
 		if m["author"] == "user" {
-			if start.IsZero() {
-				start = t
+			if user.IsZero() || t.Before(user) {
+				user = t
 			}
-			continue
+		} else if staff.IsZero() || t.Before(staff) {
+			staff = t
+			staffFirst = user.IsZero() || t.Before(user)
 		}
-		if start.IsZero() || t.Before(start) {
-			return nil
-		}
-		return t.Unix() - start.Unix()
 	}
-	return nil
+	if user.IsZero() || staff.IsZero() || staff.Before(user) || (staff.Equal(user) && staffFirst) {
+		return nil
+	}
+	return staff.Unix() - user.Unix()
 }
 
 func overlaps(prev, current []string) bool {

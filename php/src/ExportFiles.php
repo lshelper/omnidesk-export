@@ -6,7 +6,7 @@ use RuntimeException;
 
 final class ExportFiles
 {
-    private const INDEX_VERSION = 9;
+    private const INDEX_VERSION = 10;
 
     private $dir;
     private $log;
@@ -303,7 +303,7 @@ final class ExportFiles
                 'case_number', 'closed_at', 'labels', 'priority', 'rating', 'staff_id', 'first_response_speed',
                 'user_id', 'rated_staff_id', 'rating_comment', 'updated_at', 'language_id', 'deleted', 'spam',
             ],
-            'messages.csv' => ['case_id', 'message_id', 'created_at', 'author', 'note', 'content', 'staff_id', 'user_id'],
+            'messages.csv' => ['case_id', 'message_id', 'created_at', 'sent_at', 'author', 'note', 'content', 'staff_id', 'user_id'],
         ] : ['tickets.jsonl' => []];
         if ($this->format === 'csv') {
             $options = $this->state['options'];
@@ -556,7 +556,7 @@ final class ExportFiles
         $this->log->event('PACKAGE_START');
         $package = new ExportPackage($this->dir, $this->disk);
         $entryCount = $package->publish([
-            'schema_version' => '1.4',
+            'schema_version' => '1.5',
             'exported_at' => gmdate('Y-m-d\TH:i:s\Z'),
             'source' => 'omnidesk',
             'format' => $this->format,

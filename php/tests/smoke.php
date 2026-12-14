@@ -125,7 +125,7 @@ function checkPackage(string $directory): string
         $json = $zip->getFromName('manifest.json');
         checkExport($json === file_get_contents("$directory/manifest.json"), 'Different packaged manifest');
         $manifest = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
-        checkExport($manifest['schema_version'] === '1.4', 'Wrong package schema');
+        checkExport($manifest['schema_version'] === '1.5', 'Wrong package schema');
         checkExport($zip->numFiles === count($manifest['files']) + 1, 'Unexpected package entries');
         $log = file_get_contents("$directory/export.log");
         checkExport(strpos($log, " PACKAGE_READY files={$zip->numFiles} sha256=ok") !== false, 'ZIP entry count');
@@ -1052,7 +1052,13 @@ try {
         ['author' => 'staff', 'note' => 0, 'created_at' => gmdate(DATE_RFC2822, 131)],
     ];
     checkExport(ExportService::firstStaffReplySeconds($timeline) === 130, 'First human response');
-    checkExport(ExportService::firstStaffReplySeconds(array_reverse($timeline)) === null, 'Outbound conversation');
+    $outbound = $timeline;
+    $outbound[0]['created_at'] = gmdate(DATE_RFC2822, 200);
+    checkExport(ExportService::firstStaffReplySeconds($outbound) === null, 'Outbound conversation');
+    $timeline[3]['sent_at'] = gmdate(DATE_RFC2822, 301);
+    checkExport(ExportService::firstStaffReplySeconds($timeline) === 300, 'Scheduled reply');
+    $timeline[] = ['author' => 'staff', 'note' => 0, 'created_at' => gmdate(DATE_RFC2822, 201)];
+    checkExport(ExportService::firstStaffReplySeconds($timeline) === 200, 'Earlier delivery wins');
     checkExport(ExportService::firstStaffReplySeconds(array_slice($timeline, 0, 3)) === null, 'Missing staff response');
 
     foreach (['jsonl', 'csv'] as $format) {

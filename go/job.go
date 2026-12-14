@@ -159,7 +159,7 @@ type dayCheckpoint struct {
 type exportState struct {
 	DictionaryHash string          `json:"dictionaries_sha256,omitempty"`
 	Complete       bool            `json:"complete"`
-	Signature      string          `json:"go_v2"`
+	Signature      string          `json:"go_v3"`
 	Days           []dayCheckpoint `json:"days"`
 }
 
@@ -283,6 +283,7 @@ func (j *job) initialState() exportState {
 		stateJSON, err := os.ReadFile(statePath)
 		check(err)
 		check(json.Unmarshal(stateJSON, &previous))
+		require(previous.Signature != "", "incompatible checkpoint, start a new export without --resume")
 		require(previous.Signature == signature && previous.Days != nil, "use original client, account and options to resume or start a new export")
 		require(!previous.Complete, "export already complete")
 		return previous
