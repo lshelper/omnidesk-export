@@ -191,16 +191,24 @@ final class ExportClient
     public function download(string $url, string $host, int $size): StreamInterface
     {
         if (!preg_match('~^https://([^/]+)/([^?]*)(.*)$~iD', $url, $parts)
-            || !in_array(strtolower($parts[1]), array_merge([strtolower($host)], $this->attachmentHosts), true)
             || strpos($url, '\\') !== false || preg_match('/[\x00-\x1f\x7f]/', $url)
             || strpbrk($parts[3], ' #') !== false) {
             throw new RuntimeException('Invalid attachment URL or unexpected host');
+        }
+        $authority = strtolower($parts[1]);
+        $sameOrigin = preg_replace('/:443$/D', '', $authority) === preg_replace('/:443$/D', '', strtolower($host));
+        $options = ['decode_content' => true];
+        if (!$sameOrigin) {
+            if (!in_array($authority, $this->attachmentHosts, true)) {
+                throw new RuntimeException('Invalid attachment URL or unexpected host');
+            }
+            $options['auth'] = null;
         }
         // Omni may return literal spaces and hashes in filenames. Preserve signed queries.
         $path = str_replace([' ', '#'], ['%20', '%23'], $parts[2]);
         $url = 'https://' . $parts[1] . '/' . $path . $parts[3];
 
-        return $this->request($url, 'attachment', ['auth' => null, 'decode_content' => true], null, $size);
+        return $this->request($url, 'attachment', $options, null, $size);
     }
 
     private function attachmentSink(int $size): StreamInterface

@@ -662,13 +662,16 @@ try {
     $attachmentHttp = new Client([
         'auth' => ['example', 'unused'],
         'handler' => static function ($request, $options) {
-            checkExport(!$request->hasHeader('Authorization'), 'Attachment sent API credentials');
+            $sameOrigin = $request->getUri()->getHost() === 'example.invalid';
+            checkExport($request->hasHeader('Authorization') === $sameOrigin, 'Attachment authentication scope');
             checkExport($options['allow_redirects'] === false, 'Attachment redirects enabled');
 
             return (new MockHandler([new Response(200, [], 'hello')]))($request, $options);
         },
     ]);
-    $downloader = new ExportClient($attachmentHttp, 10);
+    $downloader = new ExportClient($attachmentHttp, 10, static function (float $seconds): void {
+        // Skip pacing between local mock requests.
+    }, ['files.example.invalid']);
     foreach ([
         'http://example.invalid/a',
         'https://example.invalid.other/a',
@@ -685,6 +688,9 @@ try {
         }
     }
     $downloader->download('https://example.invalid/file/345', 'example.invalid', 5)->close();
+
+    $downloader->download('https://example.invalid:443/file/345', 'example.invalid', 5)->close();
+    $downloader->download('https://files.example.invalid/file/345', 'example.invalid', 5)->close();
 
     $attempts = 0;
     $waits = [];

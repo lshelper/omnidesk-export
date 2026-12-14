@@ -89,11 +89,16 @@ func suffix(name, mime string, prefix []byte) string {
 	return blocked
 }
 
+func sameAccountOrigin(host, account string) bool {
+	return strings.EqualFold(strings.TrimSuffix(host, ":443"), strings.TrimSuffix(account, ":443"))
+}
+
 func (j *job) attachmentURL(raw string) string {
 	path, query, has := strings.Cut(raw, "?")
 	require(!strings.ContainsAny(raw, "\\\r\n\t") && !strings.ContainsAny(query, " #"), "invalid attachment URL")
 	u, e := url.Parse(strings.NewReplacer("#", "%23", " ", "%20").Replace(path))
-	require(e == nil && u.Scheme == "https" && u.User == nil && j.hosts[strings.ToLower(u.Host)] && u.Path != "", "unexpected attachment host")
+	require(e == nil && u.Scheme == "https" && u.User == nil && u.Path != "", "invalid attachment URL")
+	require(sameAccountOrigin(u.Host, j.Host) || j.hosts[strings.ToLower(u.Host)], "unexpected attachment host")
 	if has {
 		u.RawQuery = query
 	}

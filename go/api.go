@@ -110,7 +110,7 @@ func (s *requestStats) record(path string, attachment, retry bool) {
 	}
 }
 
-// Signed attachment URLs are never logged or authenticated.
+// External attachment hosts never receive the account credentials.
 func (j *job) get(target string, attachment bool, consume func(io.Reader) error) {
 	if !attachment {
 		target = "https://" + j.Host + "/api/" + target
@@ -119,7 +119,7 @@ func (j *job) get(target string, attachment bool, consume func(io.Reader) error)
 		time.Sleep(time.Until(j.next))
 		req, e := http.NewRequest("GET", target, nil)
 		require(e == nil, "invalid request")
-		if !attachment {
+		if !attachment || sameAccountOrigin(req.URL.Host, j.Host) {
 			req.SetBasicAuth(j.email, j.key)
 		}
 		start := time.Now()

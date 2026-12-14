@@ -58,7 +58,7 @@ class API(BaseHTTPRequestHandler):
             job, = API.block_zip.glob("????????????????")
             (job / "export.zip.tmp").mkdir()
             API.block_zip = None
-        if self.headers.get("Authorization") != (API.auth if path.startswith("/api/") else None):
+        if self.headers.get("Authorization") != (API.auth if self.server is server else None):
             ERRORS.append(path)
             self.send_error(401)
             return
@@ -89,7 +89,7 @@ class API(BaseHTTPRequestHandler):
                 assert q["status"] == ["closed"] and q["labels[]"] == ["3"]
             items = [
                 dict(file_id=i, file_name=name, file_size=len(DATA[i]) if i != 3 else 2,
-                     mime_type="text/plain", url=f"https://{FILE_HOST}/files/{i}/a b#1?sig=private")
+                     mime_type="text/plain", url=f"https://{HOST if i == 1 else FILE_HOST}/files/{i}/a b#1?sig=private")
                 for i, name in enumerate(["note.txt", "run.exe", "wrong.txt"], 1)]
             user = dict(message_id=1, note=False, user_id=6, created_at=DATE, attachments=items,
                         content_html="<p>Hi &amp; welcome</p><script>hidden</script><div>Line 2</div>"
