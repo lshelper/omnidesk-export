@@ -274,6 +274,7 @@ func (j *job) messages(caseID string, estimate *attachmentEstimate, weight int) 
 func reply(messages []object) any {
 	// Creation order may differ from send order.
 	var user, staff time.Time
+	now := time.Now()
 	staffFirst := false
 	for _, m := range messages {
 		if m["note"] != 0 || (m["author"] != "staff" && m["author"] != "user") {
@@ -286,6 +287,9 @@ func reply(messages []object) any {
 		t, ok := parseTime(value)
 		if !ok {
 			return nil
+		}
+		if m["sent_at"] != nil && t.After(now) {
+			continue
 		}
 		if m["author"] == "user" {
 			if user.IsZero() || t.Before(user) {

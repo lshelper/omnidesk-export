@@ -534,6 +534,7 @@ final class ExportService
     {
         // A scheduled reply may be sent after a later-created message.
         $first = [];
+        $now = time();
         $staffFirst = false;
         foreach ($messages as $message) {
             $author = $message['author'];
@@ -545,6 +546,9 @@ final class ExportService
                 return null;
             }
             $time = $date->getTimestamp();
+            if (isset($message['sent_at']) && $time > $now) {
+                continue;
+            }
             if (!isset($first[$author]) || $time < $first[$author]) {
                 $first[$author] = $time;
                 if ($author === 'staff') {

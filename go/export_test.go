@@ -192,3 +192,13 @@ func TestRequestCategories(t *testing.T) {
 		t.Fatalf("unexpected request breakdown: %+v", stats)
 	}
 }
+
+func TestScheduledReply(t *testing.T) {
+	messages := []object{
+		{"author": "user", "note": 0, "created_at": time.Unix(1, 0).UTC().Format(time.RFC1123Z)},
+		{"author": "staff", "note": 0, "sent_at": time.Now().Add(time.Hour).Format(time.RFC1123Z)},
+	}
+	if reply(messages) != nil {
+		t.Fatal("unsent reply counted")
+	}
+}

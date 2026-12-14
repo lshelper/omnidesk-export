@@ -1055,6 +1055,8 @@ try {
     $outbound = $timeline;
     $outbound[0]['created_at'] = gmdate(DATE_RFC2822, 200);
     checkExport(ExportService::firstStaffReplySeconds($outbound) === null, 'Outbound conversation');
+    $timeline[3]['sent_at'] = gmdate(DATE_RFC2822, time() + 3600);
+    checkExport(ExportService::firstStaffReplySeconds($timeline) === null, 'Unsent reply');
     $timeline[3]['sent_at'] = gmdate(DATE_RFC2822, 301);
     checkExport(ExportService::firstStaffReplySeconds($timeline) === 300, 'Scheduled reply');
     $timeline[] = ['author' => 'staff', 'note' => 0, 'created_at' => gmdate(DATE_RFC2822, 201)];
