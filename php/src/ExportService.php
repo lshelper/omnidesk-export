@@ -750,17 +750,28 @@ final class ExportService
             libxml_use_internal_errors($previous);
         }
 
+        $parts = [];
         $text = '';
-        $this->appendText($document, $text);
+        $this->appendText($document, $text, $parts);
+        $this->flushText($text, $parts);
+
+        return implode("\n", $parts);
+    }
+
+    private function flushText(string &$text, array &$parts): void
+    {
         $normalized = preg_replace('/ *\R(?: *\R)* */u', "\n", $text);
         if ($normalized === null) {
             throw new RuntimeException('Cannot normalize message text');
         }
-
-        return trim($normalized);
+        $normalized = trim($normalized);
+        if ($normalized !== '') {
+            $parts[] = $normalized;
+        }
+        $text = '';
     }
 
-    private function appendText(\DOMNode $node, string &$text): void
+    private function appendText(\DOMNode $node, string &$text, array &$parts, bool $pre = false): void
     {
         if ($node instanceof \DOMText) {
             if ($node->parentNode->nodeName === 'tr' && trim($node->data) === '') {
@@ -773,7 +784,25 @@ final class ExportService
         if (in_array($tag, ['head', 'script', 'style', 'template'], true)) {
             return;
         }
-        $block = in_array($tag, ['p', 'div', 'ul', 'ol', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'], true);
+        if ($tag === 'pre' && !$pre) {
+            $this->flushText($text, $parts);
+            $code = '';
+            $this->appendText($node, $code, $parts, true);
+            // Match HTML5 parsing, which ignores one newline immediately after <pre>.
+            $code = str_replace(["\r\n", "\r"], "\n", $code);
+            if ($node->firstChild instanceof \DOMText && str_starts_with($code, "\n")) {
+                $code = substr($code, 1);
+            }
+            if ($code !== '') {
+                $parts[] = $code;
+            }
+            return;
+        }
+        $block = in_array($tag, [
+            'p', 'div', 'ul', 'ol', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+            'blockquote', 'section', 'article', 'header', 'footer', 'aside', 'main', 'nav',
+            'address', 'figure', 'figcaption', 'hr', 'dl', 'dt', 'dd', 'table', 'caption',
+        ], true);
         if ($tag === 'li') {
             $text .= "\n- ";
         } elseif ($block || $tag === 'br') {
@@ -788,7 +817,7 @@ final class ExportService
                 }
                 $hasCell = true;
             }
-            $this->appendText($child, $text);
+            $this->appendText($child, $text, $parts, $pre);
         }
         if ($block) {
             $text .= "\n";

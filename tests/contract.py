@@ -86,7 +86,10 @@ class API(BaseHTTPRequestHandler):
                      mime_type="text/plain", url=f"https://{FILE_HOST}/files/{i}/a b#1?sig=private")
                 for i, name in enumerate(["note.txt", "run.exe", "wrong.txt"], 1)]
             user = dict(message_id=1, note=False, user_id=6, created_at=DATE, attachments=items,
-                        content_html="<p>Hi &amp; welcome</p><script>hidden</script><div>Line 2</div>")
+                        content_html="<p>Hi &amp; welcome</p><script>hidden</script><div>Line 2</div>"
+                                     "<blockquote>First</blockquote><blockquote>Second</blockquote>"
+                                     "<pre>3</pre><pre>4</pre><pre>\n  a\n\n    <code>b &amp; c</code><br>  d</pre>"
+                                     "<section>End</section>")
             staff = dict(message_id=2, note=False, staff_id=8, content="Reply",
                          created_at=DATE.replace("00:00:00", "00:02:00"))
             note = dict(message_id=3, note=True, staff_id=8, content="internal")
@@ -156,7 +159,9 @@ def inspect(folder, fmt):
         if fmt == "jsonl":
             rows = [json.loads(v) for v in z.read("tickets.jsonl").splitlines()]
             assert rows[0]["first_staff_reply_seconds"] == 120
-            assert rows[0]["messages"][0]["content"] == "Hi & welcome\nLine 2"
+            assert rows[0]["messages"][0]["content"] == (
+                "Hi & welcome\nLine 2\nFirst\nSecond\n3\n4\n  a\n\n    b & c\n  d\nEnd"
+            )
         else:
             rows = []
             for name in ("tickets.csv", "messages.csv"):

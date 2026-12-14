@@ -133,8 +133,16 @@ func messageText(row object) string {
 	doc, e := html.Parse(strings.NewReader(strings.ReplaceAll(source, "\x00", "")))
 	check(e)
 	var b strings.Builder
-	var visit func(*html.Node)
-	visit = func(n *html.Node) {
+	var parts []string
+	flush := func() {
+		text := strings.Trim(breaks.ReplaceAllString(b.String(), "\n"), " \t\r\n")
+		if text != "" {
+			parts = append(parts, text)
+		}
+		b.Reset()
+	}
+	var visit func(*html.Node, bool)
+	visit = func(n *html.Node, pre bool) {
 		if n.Type == html.TextNode {
 			if n.Parent.Data != "tr" || strings.TrimSpace(n.Data) != "" {
 				b.WriteString(n.Data)
@@ -148,7 +156,21 @@ func messageText(row object) string {
 		switch n.Data {
 		case "head", "script", "style", "template":
 			return
-		case "p", "div", "ul", "ol", "tr", "h1", "h2", "h3", "h4", "h5", "h6":
+		case "pre":
+			if !pre {
+				flush()
+				for c := n.FirstChild; c != nil; c = c.NextSibling {
+					visit(c, true)
+				}
+				if b.Len() > 0 {
+					parts = append(parts, b.String())
+				}
+				b.Reset()
+				return
+			}
+		case "p", "div", "ul", "ol", "tr", "h1", "h2", "h3", "h4", "h5", "h6",
+			"blockquote", "section", "article", "header", "footer", "aside", "main", "nav",
+			"address", "figure", "figcaption", "hr", "dl", "dt", "dd", "table", "caption":
 			block = true
 			b.WriteByte('\n')
 		case "li":
@@ -164,14 +186,15 @@ func messageText(row object) string {
 				}
 				cell = true
 			}
-			visit(c)
+			visit(c, pre)
 		}
 		if block {
 			b.WriteByte('\n')
 		}
 	}
-	visit(doc)
-	return strings.Trim(breaks.ReplaceAllString(b.String(), "\n"), " \t\r\n")
+	visit(doc, false)
+	flush()
+	return strings.Join(parts, "\n")
 }
 
 type attachmentEstimate struct {
