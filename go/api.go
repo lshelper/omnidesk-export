@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -150,7 +151,7 @@ func (j *job) get(target string, attachment bool, consume func(io.Reader) error)
 				return
 			}
 		}
-		if attempt == 4 || (e == nil && status != 429 && status != 408 && status < 500) {
+		if attempt == 4 || (e == nil && !slices.Contains([]int{408, 429, 500, 502, 503, 504}, status)) {
 			if e != nil {
 				fail("transfer failed after %d attempts", attempt)
 			}

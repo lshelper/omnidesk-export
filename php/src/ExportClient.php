@@ -295,7 +295,7 @@ final class ExportClient
                         throw new RuntimeException(sprintf('%s %s attempts=%d', $reason, $context, $attempt + 1));
                     }
                 }
-                if (!in_array($status, [429, 500, 502, 503, 504], true)) {
+                if (!in_array($status, [408, 429, 500, 502, 503, 504], true)) {
                     break;
                 }
             } catch (TransferException $e) {

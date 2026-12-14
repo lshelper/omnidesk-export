@@ -40,6 +40,7 @@ def page(kind, *rows):
 class API(BaseHTTPRequestHandler):
     auth = AUTH
     fail_once = False
+    timeout_once = False
     history_attempt = 0
 
     def log_message(self, *_):
@@ -56,6 +57,10 @@ class API(BaseHTTPRequestHandler):
         if path == "/api/cases/11/messages.json" and API.fail_once:
             API.fail_once = False
             self.send_error(401)
+            return
+        if path == "/api/cases/11/messages.json" and API.timeout_once:
+            API.timeout_once = False
+            self.send_error(408)
             return
         if path.startswith("/files/"):
             assert self.path.endswith("a%20b%231?sig=private")
@@ -170,6 +175,7 @@ def run(cmd, root, fmt):
                NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
     args = [*cmd, "--from=2025-01-01", "--to=2025-01-01", "--status=closed", "--labels=3",
             "--rpm=100%", "--minFreeGb=1"]
+    API.timeout_once = fmt == "metadata"
     if fmt == "metadata":
         args += ["--metadataOnly=1", "--dictionaries=0"]
     elif fmt != "estimate":
@@ -282,6 +288,8 @@ def run(cmd, root, fmt):
     categories = ("cases", "messages", "history", "profiles", "dictionaries", "attachments")
     assert sum(int(stats[k]) for k in categories) == int(stats["total"]) == len(REQUESTS), (stats, REQUESTS)
     assert not (folder / "active-case").exists()
+    if fmt == "metadata":
+        assert stats["retries"] == "1" and REQUESTS.count("/api/cases/11/messages.json") == 2, stats
     if fmt == "jsonl":
         assert stats["replayed_cases"] == "1" and stats["profile_hits"] == "0", stats
     if fmt == "csv":
