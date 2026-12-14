@@ -50,17 +50,12 @@ func (j *job) limits(r *http.Response, start time.Time) {
 	if n > 0 {
 		j.limit = n
 	}
-	if j.percent > 0 {
-		if j.limit == 0 && r.StatusCode == 200 {
-			fail("missing rate_limit_per_minute, use fixed rpm")
+	if j.percent > 0 && j.limit > 0 {
+		rate := float64(j.limit) * float64(j.percent) / 100
+		if rate >= 1 {
+			rate = math.Floor(rate)
 		}
-		if j.limit > 0 {
-			rate := float64(j.limit) * float64(j.percent) / 100
-			if rate >= 1 {
-				rate = math.Floor(rate)
-			}
-			j.pace = time.Duration(float64(time.Minute) / rate)
-		}
+		j.pace = time.Duration(float64(time.Minute) / rate)
 	}
 	next := start.Add(j.pace)
 	if j.percent == 0 && j.limit > 0 {
@@ -81,6 +76,9 @@ func (j *job) limits(r *http.Response, start time.Time) {
 		next = later(next, time.Now().Add(time.Duration(wait)*time.Second))
 	}
 	j.reserveUntil(next)
+	if j.percent > 0 && j.limit == 0 && r.StatusCode == 200 {
+		fail("missing rate_limit_per_minute, use fixed rpm")
+	}
 }
 
 func later(a, b time.Time) time.Time {

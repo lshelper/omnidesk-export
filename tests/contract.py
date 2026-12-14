@@ -53,6 +53,8 @@ class API(BaseHTTPRequestHandler):
     expanded = False
     interrupted_paths = set()
     quota_test = False
+    missing_limit = False
+    body_gate = None
     retry_at = None
     resume_at = None
     timeout_once = False
@@ -156,6 +158,19 @@ class API(BaseHTTPRequestHandler):
             if path == "/api/cases/11/messages.json" and API.invalid_text:
                 data = data.replace(b'"message_id": 4', b'"message_id": 4, "content": "Re' + API.invalid_text + b'ply"')
         self.send_response(200)
+        gate = API.body_gate if path.startswith("/attachment/1/") else None
+        if gate or API.missing_limit:
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("api_calls_left", "0")
+            self.send_header("retry_after", "120")
+            self.end_headers()
+            if gate:
+                self.wfile.write(data[:2])
+                gate.wait(10)
+                self.close_connection = True
+            else:
+                self.wfile.write(data)
+            return
         if path in API.interrupted_paths:
             API.interrupted_paths.remove(path)
             API.resume_at = time.monotonic() + 2.95
@@ -256,6 +271,44 @@ def inspect(folder, fmt):
         return m, rows, json.loads(z.read("dictionaries.json"))
 
 
+def check_quota_persistence(args, env, root):
+    rate = ".account-" + hashlib.sha256(HOST.encode()).hexdigest() + ".rate"
+    output = root / "missing-limit"
+    output.mkdir(mode=0o700)
+    API.missing_limit = True
+    start = time.time()
+    try:
+        failed = subprocess.run(args, env=dict(env, OMNIDESK_OUTPUT=str(output)), capture_output=True, timeout=10)
+        assert failed.returncode and b"rate_limit_per_minute" in failed.stderr, failed
+        assert float((output / rate).read_text()) >= start + 121
+    finally:
+        API.missing_limit = False
+
+    output = root / "paused"
+    output.mkdir(mode=0o700)
+    API.body_gate = threading.Event()
+    start = time.time()
+    with subprocess.Popen([*args, "--attachments=1", "--dictionaries=0"],
+                          env=dict(env, OMNIDESK_OUTPUT=str(output)), stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as proc:
+        try:
+            deadline = time.monotonic() + 6
+            while time.monotonic() < deadline and proc.poll() is None:
+                if (output / rate).exists() and float((output / rate).read_text()) >= start + 121:
+                    break
+                time.sleep(0.02)
+            assert proc.poll() is None and REQUESTS[-1].startswith("/attachment/1/"), REQUESTS
+            proc.terminate()
+            proc.wait(timeout=3)
+            assert float((output / rate).read_text()) >= start + 121
+        finally:
+            API.body_gate.set()
+            API.body_gate = None
+            if proc.poll() is None:
+                proc.kill()
+    REQUESTS.clear()
+
+
 def check_invalid_fields(args, env, root):
     API.expanded = False
     API.estimate = False
@@ -336,6 +389,7 @@ def run(cmd, root, fmt):
                 REQUESTS.clear()
             finally:
                 API.case_total = None
+        check_quota_persistence(args, env, root)
         check_invalid_fields(args, env, root)
     API.expanded = fmt in ("estimate", "jsonl")
     if API.expanded:

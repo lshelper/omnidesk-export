@@ -64,7 +64,7 @@ func TestRate(t *testing.T) {
 			t.Fatal("Retry-After ignored")
 		}
 	}
-	j := job{config: config{rpm: "30%"}}
+	j := job{config: config{rpm: "30%"}, rateFile: filepath.Join(t.TempDir(), "state")}
 	j.setRate()
 	expectFailure(t, "missing rate_limit", func() { j.limits(&http.Response{StatusCode: 200}, time.Now()) })
 }

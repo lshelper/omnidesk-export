@@ -326,10 +326,7 @@ final class ExportClient
                 }
                 $response = $this->send($path, $options, $accountRequest, $started);
                 $status = $response->getStatusCode();
-                if ($accountRequest) {
-                    $this->applyLimits($response, $status, $started);
-                    $this->saveRateState();
-                } elseif ($status >= 400) {
+                if (!$accountRequest && $status >= 400) {
                     $fileWait = $this->retryAfter($response);
                     if ($status === 429 && $fileWait <= 0) {
                         $fileWait = 60;
@@ -383,23 +380,40 @@ final class ExportClient
     private function send(string $path, array $options, bool $accountRequest, float $started): ResponseInterface
     {
         $headers = null;
+        $headerError = null;
         try {
-            return $this->http->request('GET', $path, $options + [
+            $result = $this->http->request('GET', $path, $options + [
                 'http_errors' => false,
                 'allow_redirects' => false,
-                'on_headers' => static function (ResponseInterface $response) use (&$headers): void {
+                'on_headers' => function (ResponseInterface $response) use (
+                    &$headers, &$headerError, $accountRequest, $started
+                ): void {
                     $headers = $response;
+                    if ($accountRequest) {
+                        // Persist the deadline before the body can block or the process can stop.
+                        try {
+                            $this->applyLimits($response, $started);
+                        } catch (\Throwable $error) {
+                            $headerError = $error;
+                            throw $error;
+                        }
+                    }
                 },
             ]);
+            if ($accountRequest && $headers === null) {
+                // Some transports return a response without invoking on_headers.
+                $this->applyLimits($result, $started);
+            }
+            return $result;
         } catch (TransferException $error) {
+            // Guzzle wraps callback failures as transport errors. Never retry a failed state write.
+            if ($headerError !== null) {
+                throw $headerError;
+            }
             if ($headers !== null && $headers->getStatusCode() >= 400) {
                 return $headers;
             }
-            // The account may have charged a request even though its body was cut short.
-            if ($accountRequest && $headers !== null) {
-                $this->applyLimits($headers, $headers->getStatusCode(), $started);
-                $this->saveRateState();
-            } elseif ($headers !== null) {
+            if (!$accountRequest && $headers !== null) {
                 // A file server's retry delay stays local to the current download.
                 $this->nextRequest = max($this->nextRequest, microtime(true) + $this->retryAfter($headers));
             }
@@ -413,23 +427,19 @@ final class ExportClient
         return is_numeric($retry) ? (int)$retry : (int)strtotime($retry) - time();
     }
 
-    private function applyLimits(ResponseInterface $response, int $status, float $started): void
+    private function applyLimits(ResponseInterface $response, float $started): void
     {
+        $status = $response->getStatusCode();
         $previousLimit = $this->accountLimit;
         $header = $response->getHeaderLine('rate_limit_per_minute');
         if (ctype_digit($header) && (int)$header > 0) {
             $this->accountLimit = (int)$header;
         }
         $limit = $this->accountLimit;
-        if ($this->percent !== null) {
-            if ($limit === null && $status === 200) {
-                throw new RuntimeException('Missing rate_limit_per_minute. Set a fixed --rpm to continue.');
-            }
-            if ($limit !== null) {
-                $share = $limit * $this->percent / 100;
-                $this->interval = 60 / ($share < 1 ? $share : floor($share));
-                $this->nextRequest = $started + 60 / $this->rate();
-            }
+        if ($this->percent !== null && $limit !== null) {
+            $share = $limit * $this->percent / 100;
+            $this->interval = 60 / ($share < 1 ? $share : floor($share));
+            $this->nextRequest = $started + 60 / $this->rate();
         }
         if ($this->log && $previousLimit !== $limit) {
             $this->log->event('RATE_LIMIT', ['account' => $limit, 'effective' => round($this->rate(), 2)]);
@@ -447,8 +457,12 @@ final class ExportClient
         if ($status >= 400 && $wait > 0) {
             $this->nextRequest = max($this->nextRequest, microtime(true) + $wait);
         }
+        $this->saveRateState();
         if ($this->log && $this->waitingForReset) {
             $this->log->rateLimit($status, $this->delaySeconds());
+        }
+        if ($this->percent !== null && $limit === null && $status === 200) {
+            throw new RuntimeException('Missing rate_limit_per_minute. Set a fixed --rpm to continue.');
         }
     }
 
