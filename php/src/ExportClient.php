@@ -183,7 +183,22 @@ final class ExportClient
             throw new RuntimeException('Unexpected user profile');
         }
 
-        $this->profiles[$id] = array_intersect_key($data, array_flip(['user_id', 'user_full_name', 'type', 'language_id']));
+        $profile = ['user_id' => $id];
+        foreach (['user_full_name', 'type'] as $field) {
+            if (array_key_exists($field, $data)) {
+                if ($data[$field] !== null && !is_string($data[$field])) {
+                    throw new RuntimeException("Invalid $field in user profile");
+                }
+                $profile[$field] = $data[$field];
+            }
+        }
+        if (array_key_exists('language_id', $data)) {
+            $language = $data['language_id'];
+            $profile['language_id'] = in_array($language, [null, '', '-'], true)
+                ? null
+                : $this->integer($language, 'language_id', 0);
+        }
+        $this->profiles[$id] = $profile;
 
         return $this->profiles[$id];
     }

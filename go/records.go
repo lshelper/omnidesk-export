@@ -52,6 +52,7 @@ func (j *job) ticket(row object, from, to int64) object {
 		t[k] = textField(row, k)
 	}
 	require(j.Status == "" || j.Status == t["status"], "status filter mismatch")
+	t["group_id"] = optionalFieldID(row, "group_id")
 	require(j.Group == "" || j.Group == str(t["group_id"]), "group filter mismatch")
 	require(j.Channel == "" || j.Channel == t["channel"] || ((j.Channel == "sync" || j.Channel == "async") && t["channel"] != ""), "channel filter mismatch")
 	labels := []int{}
@@ -85,7 +86,7 @@ func (j *job) ticket(row object, from, to int64) object {
 	}
 	for _, k := range []string{"deleted", "spam"} {
 		if t[k] != nil {
-			t[k] = bit(t[k])
+			t[k] = bit(t[k], k)
 		}
 	}
 	if v := t["first_response_speed"]; v != nil {
@@ -116,14 +117,25 @@ func (j *job) ticket(row object, from, to int64) object {
 	return t
 }
 
-func bit(v any) int {
+func optionalFieldID(row object, field string) any {
+	value := opt(row[field])
+	if value == nil {
+		return nil
+	}
+	raw := str(value)
+	n, err := strconv.Atoi(raw)
+	require(err == nil && n >= 0 && strconv.Itoa(n) == raw, "invalid "+field)
+	return n
+}
+
+func bit(v any, field string) int {
 	switch str(v) {
 	case "true", "1":
 		return 1
 	case "false", "0":
 		return 0
 	}
-	fail("invalid flag")
+	fail("invalid %s flag", field)
 	return 0
 }
 
@@ -245,14 +257,18 @@ func (j *job) messages(caseID string, estimate *attachmentEstimate, weight int) 
 		if parent, present := row["case_id"]; present {
 			require(str(id(parent)) == caseID, "message case_id mismatch")
 		}
-		note := bit(row["note"])
+		note := bit(row["note"], "note")
 		if note == 1 && !j.on("notes") {
 			continue
 		}
 		staff, user := optionalID(row["staff_id"]), optionalID(row["user_id"])
+		viaRule := false
+		if flag, present := row["sent_via_rule"]; present {
+			viaRule = bit(flag, "sent_via_rule") == 1
+		}
 		author := "unknown"
 		switch {
-		case row["message_type"] == "reply_rule" || str(row["sent_via_rule"]) == "1" || str(row["sent_via_rule"]) == "true":
+		case row["message_type"] == "reply_rule" || viaRule:
 			author = "automation"
 		case staff != nil && staff != 0:
 			author = "staff"
@@ -433,12 +449,18 @@ func (j *job) profile(uid string) object {
 	var profile struct{ User object }
 	b := j.json("users/" + uid + ".json")
 	check(decoder(bytes.NewReader(b)).Decode(&profile))
-	require(str(profile.User["user_id"]) == uid, "unexpected profile")
-	safe := object{}
-	for _, key := range strings.Fields("user_id user_full_name type language_id") {
-		if v, ok := profile.User[key]; ok {
+	userID := optionalFieldID(profile.User, "user_id")
+	require(str(userID) == uid, "unexpected profile")
+	safe := object{"user_id": userID}
+	for _, key := range []string{"user_full_name", "type"} {
+		if v, present := profile.User[key]; present {
+			_, isText := v.(string)
+			require(v == nil || isText, "invalid "+key+" in user profile")
 			safe[key] = v
 		}
+	}
+	if _, present := profile.User["language_id"]; present {
+		safe["language_id"] = optionalFieldID(profile.User, "language_id")
 	}
 	if j.profiles == nil {
 		j.profiles = make(map[string]object)

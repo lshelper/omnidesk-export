@@ -140,6 +140,7 @@ final class ExportService
             $profileWeights = [];
             foreach ($this->sampleCases($query, $positions, $total, $first) as $case) {
                 $id = (int)$case['case_id'];
+                $this->participantId($case, 'group_id', $id);
                 if (isset($ids[$id])) {
                     throw new RuntimeException('Sample changed. Repeat the estimate.');
                 }
@@ -367,7 +368,7 @@ final class ExportService
             'case_id' => $id,
             'created_at' => $case['created_at'] ?? '',
             'channel' => $case['channel'] ?? '',
-            'group_id' => $case['group_id'] ?? null,
+            'group_id' => $this->participantId($case, 'group_id', $id),
             'status' => $case['status'] ?? '',
             'subject' => $metadataOnly ? '' : ($case['subject'] ?? ''),
             'case_number' => $number,
@@ -698,7 +699,11 @@ final class ExportService
                 }
                 $staffId = $this->participantId($row, 'staff_id', $id);
                 $userId = $this->participantId($row, 'user_id', $id);
-                $rule = in_array($row['sent_via_rule'] ?? false, [true, 1, '1', 'true'], true)
+                $viaRule = array_key_exists('sent_via_rule', $row) ? $row['sent_via_rule'] : false;
+                if (!in_array($viaRule, [true, false, 1, 0, '1', '0', 'true', 'false'], true)) {
+                    throw new RuntimeException("Invalid sent_via_rule case=$id message=$messageId");
+                }
+                $rule = in_array($viaRule, [true, 1, '1', 'true'], true)
                     || ($row['message_type'] ?? null) === 'reply_rule';
                 $author = 'unknown';
                 if ($rule) {

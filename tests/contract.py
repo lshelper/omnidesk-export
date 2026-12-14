@@ -43,6 +43,7 @@ class API(BaseHTTPRequestHandler):
     auth = AUTH
     fail_once = False
     case_total = None
+    profile_override = {}
     case_override = {}
     message_override = {}
     attachment_override = {}
@@ -146,6 +147,8 @@ class API(BaseHTTPRequestHandler):
                     else:
                         event["value"] = "closed"
                 routes["cases/10/changelog.json"] = {"total_count": 2, "changelog": [event]}
+            routes["users/6.json"]["user"].update(type="email", language_id="1")
+            routes["users/6.json"]["user"].update(API.profile_override)
             if API.case_total is not None:
                 routes["cases.json"]["total_count"] = API.case_total
             data = json.dumps(routes[path[5:]]).encode()
@@ -227,6 +230,7 @@ def inspect(folder, fmt):
         assert message["rating_comment"] == "Message feedback"
         assert message["rating"] == "middle" and str(message["rated_staff_id"]) == "9"
         for ticket in (rows[:2] if fmt == "jsonl" else rows[1:3]):
+            assert ticket["client"] == {"user_id": 6, "user_full_name": "User", "type": "email", "language_id": 1}
             assert ticket["custom_fields"] == {"cf_1": EXPECTED}, ticket["custom_fields"]
             if str(ticket["case_id"]) == "10":
                 assert ticket["history"][0]["value"]["x"] == EXPECTED
@@ -244,6 +248,11 @@ def check_invalid_fields(args, env, root):
         (API.case_override, "custom_fields", [{"cf_1": "private-value"}]),
         (API.case_override, "channel_source", {"address": "private-value"}),
         (API.case_override, "subject", ["private-value"]),
+        (API.case_override, "group_id", {"extra": "private-value"}),
+        (API.profile_override, "user_full_name", {"email": "private-value"}),
+        (API.profile_override, "type", ["private-value"]),
+        (API.profile_override, "language_id", {"extra": "private-value"}),
+        (API.message_override, "sent_via_rule", 2),
         (API.message_override, "content", {"body": "private-value"}),
         (API.message_override, "content_html", ["private-value"]),
         (API.message_override, "created_at", "private-value"),
@@ -255,6 +264,10 @@ def check_invalid_fields(args, env, root):
         options = [*args, "--customFields=cf_1", "--includeSource=1", "--dictionaries=0"]
         if field in ("mime_type", "created_at", "sent_at"):
             options.append("--attachments=1")
+        if target is API.profile_override:
+            options.append("--includeClients=1")
+        if field == "group_id":
+            options = [*args, "--metadataOnly=1", "--dictionaries=0"]
         target[field] = value
         try:
             failed = subprocess.run(options,
