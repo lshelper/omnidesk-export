@@ -235,6 +235,19 @@ func (j *job) requestSummary() {
 		" staff_page_hits=0 replayed_cases=", s.replayedCases)
 }
 
+// Normalize only the shared lock and rate key, preserving existing resume signatures.
+func accountIdentity(host string) string {
+	domain, port, explicit := strings.Cut(strings.ToLower(host), ":")
+	domain = strings.TrimRight(domain, ".")
+	if explicit {
+		n := num(port)
+		if n != 443 {
+			return domain + ":" + strconv.Itoa(n)
+		}
+	}
+	return domain
+}
+
 func (j *job) run() {
 	j.started = time.Now()
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -249,7 +262,7 @@ func (j *job) run() {
 	j.setRate()
 	check(os.MkdirAll(j.root, 0700))
 	privateDir(j.root)
-	prefix := filepath.Join(j.root, ".account-"+hash([]byte(j.Host)))
+	prefix := filepath.Join(j.root, ".account-"+hash([]byte(accountIdentity(j.Host))))
 	lock, e := os.OpenFile(prefix+".lock", os.O_CREATE|os.O_RDWR, 0600)
 	check(e)
 	defer lock.Close()

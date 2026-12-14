@@ -11,7 +11,13 @@ final class ExportRateState
 
     public function __construct(string $root, string $host)
     {
-        $account = hash('sha256', strtolower($host));
+        // Normalize only the shared lock and rate key, preserving existing resume signatures.
+        [$domain, $port] = array_pad(explode(':', strtolower($host), 2), 2, '443');
+        $identity = rtrim($domain, '.');
+        if ((int)$port !== 443) {
+            $identity .= ':' . (int)$port;
+        }
+        $account = hash('sha256', $identity);
         $prefix = $root . "/.account-$account";
         $this->rateFile = $prefix . '.rate';
         $this->lock = fopen($prefix . '.lock', 'c');

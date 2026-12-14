@@ -181,6 +181,15 @@ def run(cmd, root, fmt):
             assert busy.returncode and b"already running" in busy.stderr.lower(), busy
             assert b"Directory:" not in busy.stdout and not list(root.glob("????????????????")), busy
             assert not REQUESTS
+        default_lock = root / (".account-" + hashlib.sha256(b"example.invalid").hexdigest() + ".lock")
+        with default_lock.open("a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            for alias in ("EXAMPLE.invalid:443", "example.invalid.:0443"):
+                busy = subprocess.run(args,
+                                      env=dict(env, OMNIDESK_HOST=alias), capture_output=True, timeout=30)
+                assert busy.returncode and b"already running" in busy.stderr.lower(), busy
+                assert not list(root.glob("????????????????")) and not REQUESTS
+
         empty = root / "1234567890abcdef"
         empty.mkdir(mode=0o700)
         unknown = subprocess.run([*args, "--resume=" + empty.name], env=env, capture_output=True, timeout=30)
