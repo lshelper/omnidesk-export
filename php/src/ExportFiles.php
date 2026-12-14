@@ -368,7 +368,7 @@ final class ExportFiles
         }
         while (($line = fgets($this->index)) !== false) {
             // Keep nested JSON objects intact, including {} and numeric property names.
-            $case = (array)json_decode($line, false, 512, JSON_THROW_ON_ERROR);
+            $case = (array)json_decode($line, false, 512, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
             yield $case;
         }
     }

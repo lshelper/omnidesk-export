@@ -19,6 +19,9 @@ ROOT = Path(__file__).resolve().parents[1]
 DATE = "Wed, 01 Jan 2025 00:00:00 +0000"
 AUTH = "Basic " + base64.b64encode(b"agent@example.invalid:test-only").decode()
 NESTED = {"empty": {}, "map": {"0": "A", "1": "B"}, "items": [[], {}, {"ids": [2, 1]}]}
+NESTED["limits"] = [-(2**63), 2**63 - 1, 0, 1.25, {"ids": [2**64 - 1, -(2**63) - 1]}]
+EXPECTED = {**NESTED, "limits": [-(2**63), 2**63 - 1, 0, 1.25,
+                                  {"ids": ["18446744073709551615", "-9223372036854775809"]}]}
 CASE = dict(case_id=10, case_number="010", created_at=DATE, group_id=4, status="closed",
             labels=[3], channel="email", priority="normal", subject="=Subject", staff_id=7,
             user_id=6, language_id=1, rating="high", rated_staff_id=7, rating_comment="Спасибо",
@@ -138,9 +141,9 @@ def inspect(folder, fmt):
                     rows.append(row)
             assert rows[1]["subject"] == "'=Subject"
         for ticket in (rows[:2] if fmt == "jsonl" else rows[1:3]):
-            assert ticket["custom_fields"] == {"cf_1": NESTED}, ticket["custom_fields"]
+            assert ticket["custom_fields"] == {"cf_1": EXPECTED}, ticket["custom_fields"]
             if str(ticket["case_id"]) == "10":
-                assert ticket["history"][0]["value"]["x"] == NESTED
+                assert ticket["history"][0]["value"]["x"] == EXPECTED
             else:
                 assert ticket["history"] == []
         for key in ("sha256", "exported_at"):
@@ -186,6 +189,8 @@ def run(cmd, root, fmt):
             assert json.loads(state)["days"][0]["tickets"] == 2
             day = job / "day-2025-01-01"
             original = day.read_bytes()
+            previous_output = job / "tickets.jsonl"
+            previous_output.write_bytes(b"partial output")
             day.unlink()
             reject_resume(env)
             # Even a replacement with a valid internal checksum must fail.
@@ -197,6 +202,7 @@ def run(cmd, root, fmt):
             day.write_bytes(hashlib.sha256(changed).hexdigest().encode() + b"\n" + changed)
             reject_resume(env)
             assert (job / "case-10").is_file()
+            assert previous_output.read_bytes() == b"partial output"
             day.write_bytes(original)
         env["OMNIDESK_API_KEY"] = "rotated-test-key"
         API.auth = "Basic " + base64.b64encode(b"agent@example.invalid:rotated-test-key").decode()
@@ -209,6 +215,25 @@ def run(cmd, root, fmt):
     if fmt == "jsonl":
         assert "/api/cases/10/messages.json" not in REQUESTS
     folder, = root.glob("????????????????")
+    if fmt == "csv":
+        archive = folder / "export.zip"
+        manifest = folder / "manifest.json"
+        saved = manifest.read_bytes()
+        checksum = hashlib.sha256(archive.read_bytes()).digest()
+        manifest.unlink()
+        REQUESTS.clear()
+        retry = subprocess.run([*args, "--resume=" + folder.name], env=env, capture_output=True, timeout=30)
+        assert retry.returncode and not REQUESTS, retry
+        assert archive.exists() and hashlib.sha256(archive.read_bytes()).digest() == checksum
+        if root.name.startswith("go-"):
+            assert json.loads((folder / "state.json").read_bytes())["complete"] is True
+            moved = folder / "saved.zip"
+            archive.rename(moved)
+            retry = subprocess.run([*args, "--resume=" + folder.name], env=env, capture_output=True, timeout=30)
+            assert retry.returncode and b"already complete" in retry.stderr and not REQUESTS, retry
+            assert (folder / "tickets.csv").exists()
+            moved.rename(archive)
+        manifest.write_bytes(saved)
     return inspect(folder, fmt)
 
 

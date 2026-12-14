@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"crypto/sha256"
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -97,6 +98,28 @@ func (j *job) tarEntry(w *tar.Writer, a object) {
 	delete(a, "_sha256")
 }
 
+// Match PHP's JSON_BIGINT_AS_STRING when exporting opaque API values.
+// UseNumber preserves the original decimal digits across checkpoint reads.
+func normalizeIntegers(value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		if !strings.ContainsAny(v.String(), ".eE") {
+			if _, err := v.Int64(); err != nil {
+				return v.String()
+			}
+		}
+	case object:
+		for key, item := range v {
+			v[key] = normalizeIntegers(item)
+		}
+	case []any:
+		for i, item := range v {
+			v[i] = normalizeIntegers(item)
+		}
+	}
+	return value
+}
+
 func (j *job) writeRows(parts []string, d dictionaries, stats map[string]int) []string {
 	files := []string{}
 	var outputs []*os.File
@@ -132,6 +155,7 @@ func (j *job) writeRows(parts []string, d dictionaries, stats map[string]int) []
 	for _, part := range parts {
 		var t object
 		require(loadPart(part, &t), "missing ticket")
+		normalizeIntegers(t)
 		if j.on("resolveNames") {
 			d.resolve(t)
 		}

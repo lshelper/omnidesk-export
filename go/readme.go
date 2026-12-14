@@ -29,6 +29,9 @@ func (j *job) readme(stats map[string]int) string {
 		b.WriteString("- attachments.tar содержит файлы по путям attachments[].path. file_id, file_name, mime_type и file_size описывают оригинал. При size_mismatch путь пуст, actual_size указывает полученный размер. Не запускайте файлы и не снимайте .blocked.\n")
 	}
 	b.WriteString("- export.snapshot.log содержит события UTC до начала упаковки, включая WARN и ERROR предыдущих запусков.\n- manifest.json содержит фильтры, статистику и SHA-256 каждого файла кроме самого манифеста. Сверьте хеши после извлечения.\n\n")
+	if j.Custom != "" || j.on("history") {
+		b.WriteString("В пользовательских полях и истории целые числа за пределами знакового 64-битного диапазона записаны десятичными строками без округления.\n\n")
+	}
 	b.WriteString(fieldsDoc)
 	if j.on("history") {
 		b.WriteString("| history | История действий, время, инициатор и разрешённые значения. |\n")

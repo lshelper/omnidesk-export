@@ -318,7 +318,7 @@ final class ExportClient
     {
         // Convert only the API envelope and record fields consumed by the exporter.
         // Arbitrary field values must retain their JSON object/list distinction.
-        $data = (array)json_decode($body, false, 512, JSON_THROW_ON_ERROR);
+        $data = (array)json_decode($body, false, 512, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
         if ($key === 'profile') {
             if (!(($data['user'] ?? null) instanceof \stdClass)) {
                 throw new RuntimeException('Invalid user profile');

@@ -122,6 +122,7 @@ type dayCheckpoint struct {
 }
 
 type exportState struct {
+	Complete  bool            `json:"complete"`
 	Signature string          `json:"go_v2"`
 	Days      []dayCheckpoint `json:"days"`
 }
@@ -217,19 +218,22 @@ func (j *job) export() {
 	signature := hash(encode([]any{j.config, j.email}))
 	state := exportState{Signature: signature, Days: []dayCheckpoint{}}
 	require(!exists(j.path("manifest.json")), "export already complete")
+	// A verified ZIP can outlive its external manifest, including for older jobs
+	// with no completion marker. Never remove it when resuming.
+	require(!exists(j.path("export.zip")), "export.zip already exists; preserve the archive and start a new export")
 	if j.resume != "" {
 		var previous exportState
 		stateJSON, err := os.ReadFile(statePath)
 		check(err)
 		check(json.Unmarshal(stateJSON, &previous))
 		require(previous.Signature == signature && previous.Days != nil, "use original client, account and options to resume or start a new export")
+		require(!previous.Complete, "export already complete")
 		state = previous
 		j.event("INFO", "RESTORE")
-		// Free space held by incomplete packaging, retaining only checkpoints.
-		for _, name := range strings.Fields("export.zip export.zip.tmp attachments.tar tickets.csv messages.csv tickets.jsonl dictionaries.json readme.md export.snapshot.log") {
-			if e := os.Remove(j.path(name)); e != nil && !os.IsNotExist(e) {
-				check(e)
-			}
+		// A temporary ZIP is never published. Keep data files until all
+		// saved days and tickets have passed validation.
+		if err := os.Remove(j.path("export.zip.tmp")); err != nil && !os.IsNotExist(err) {
+			check(err)
 		}
 	} else {
 		atomic(statePath, encode(state))
@@ -242,7 +246,16 @@ func (j *job) export() {
 	if j.on("dictionaries") {
 		missing = j.loadDict(d)
 	}
+	if j.resume != "" {
+		for _, name := range strings.Fields("attachments.tar tickets.csv messages.csv tickets.jsonl dictionaries.json readme.md export.snapshot.log") {
+			if err := os.Remove(j.path(name)); err != nil && !os.IsNotExist(err) {
+				check(err)
+			}
+		}
+	}
 	j.packageFiles(parts, d, missing)
+	state.Complete = true
+	atomic(statePath, encode(state))
 	entries, e := os.ReadDir(j.dir)
 	check(e)
 	for _, entry := range entries {

@@ -77,6 +77,10 @@ final class ExportReadme
                 . 'Всего таких значений — ' . array_sum(array_map('count', (array)$manifest['unresolved'])) . '.';
         }
         $lines[] = '';
+        if ($filters['custom_fields'] || $filters['include_history']) {
+            $lines[] = 'В пользовательских полях и истории целые числа за пределами знакового 64-битного диапазона записаны десятичными строками без округления.';
+            $lines[] = '';
+        }
         $lines[] = '## Поля обращения';
         $lines[] = '';
         $lines[] = '| Поля | Значение |';
