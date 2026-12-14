@@ -120,7 +120,10 @@ class API(BaseHTTPRequestHandler):
         if path == INLINE.replace("/5/", "/9/"):
             self.send_error(410)
             return
-        if path == INLINE.replace("/5/", "/10/"):
+        if path == "/attachment/21/a%09b.png":
+            assert self.path.endswith("a%09b.png?sig=a%2Bb")
+            data = PNG
+        elif path == INLINE.replace("/5/", "/10/"):
             data = MAIL
         elif path in (INLINE, PERCENT_IMAGE):
             data = PNG
@@ -147,6 +150,15 @@ class API(BaseHTTPRequestHandler):
                                       file_size=len(payload) if size is None else size,
                                       url=f"https://faq.invalid/attachment/{file_id}/mail"))
                 items[-1].update(file_name="scan.pdf", mime_type="application/pdf")
+                for file_id, url in [
+                    (18, "https://untrusted.invalid/attachment/1?sig=private-value"),
+                    (19, "https://faq.invalid/attachment/a\tb/file.png"),
+                    (20, "https://faq.invalid/attachment/a.png?sig=private-value\t"),
+                    (21, "https://faq.invalid/attachment/21/a\tb.png?sig=a%2Bb"),
+                    (22, None),
+                ]:
+                    items.append(dict(file_id=file_id, file_name="a\tb.png", file_size=len(PNG),
+                                      mime_type="image/png", url=url))
             user = dict(case_id="10", message_id=1, note=False, user_id=6, created_at=DATE, attachments=items,
                         content_html="<p>Hi &amp; welcome</p><script>hidden</script><div>Line 2</div>"
                                      "<blockquote>First</blockquote><blockquote>Second</blockquote>"
@@ -381,7 +393,6 @@ def check_invalid_fields(args, env, root):
         (API.message_override, "created_at", "private-value"),
         (API.message_override, "sent_at", "private-value"),
         (API.attachment_override, "file_id", "2"),
-        (API.attachment_override, "url", "https://untrusted.invalid/attachment/1?sig=private-value"),
         (API.attachment_override, "file_name", ["private-value"]),
         (API.attachment_override, "mime_type", {"extra": "private-value"}),
     ]:
@@ -738,10 +749,16 @@ def check_mail(cmd, root):
     with ZipFile(next(root.glob("*/export.zip"))) as z:
         stats = json.loads(z.read("manifest.json"))["statistics"]
         assert stats["inline_images"] == stats["attachments_size_mismatch_saved"] == 2, stats
-        assert stats["attachments_skipped"] == 9 and stats["attachments"] == 7, stats
+        assert stats["attachments_skipped"] == 13 and stats["attachments"] == 8, stats
         rows = json.loads(z.read("tickets.jsonl").splitlines()[0])["messages"][0]["attachments"]
         by_id = {row["file_id"]: row for row in rows}
-        assert len(rows) == len(by_id) == 16
+        assert len(rows) == len(by_id) == 21
+        log = z.read("export.snapshot.log")
+        assert log.count(b"reason=invalid_attachment_url") == 4
+        assert b"private-value" not in log + z.read("tickets.jsonl")
+        for file_id in (18, 19, 20, 22):
+            assert by_id[file_id]["error"] == "invalid_attachment_url" and by_id[file_id]["path"] is None
+        assert by_id[21]["file_name"] == "a\tb.png"
         assert by_id[17]["error"] == "attachment_unavailable" and by_id[17]["path"] is None
         for file_id, status in [(8, 404), (9, 410)]:
             assert by_id[file_id]["error"] == "inline_not_found" and by_id[file_id]["http_status"] == status
@@ -760,6 +777,7 @@ def check_mail(cmd, root):
             for file_id in (4, 12, 16):
                 assert tar.extractfile(f"10/1/{file_id}.html.blocked").read() == MAIL_CASES[file_id][0]
             assert tar.extractfile("10/1/11.png").read() == PNG
+            assert tar.extractfile("10/1/21.png").read() == PNG
             assert tar.extractfile("10/1/5.png").read() == PNG
         return rows
 

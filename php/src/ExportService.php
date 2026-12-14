@@ -766,6 +766,9 @@ final class ExportService
                             html: $html
                         );
                         foreach ($prepared as $item) {
+                            if ($item['download'] === null) {
+                                continue;
+                            }
                             $message['attachmentSizes'][] = $item['file_size'];
                         }
                     }

@@ -244,6 +244,9 @@ type attachmentEstimate struct {
 
 func (a *attachmentEstimate) add(items []attachment, weight int) {
 	for _, item := range items {
+		if item.target == "" {
+			continue
+		}
 		size := item.size
 		require(size <= (math.MaxInt64-a.bytes)/int64(weight), "attachment estimate too large")
 		a.count += weight

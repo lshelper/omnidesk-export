@@ -164,6 +164,7 @@ func TestAttachmentAlias(t *testing.T) {
 		t.Fatal("mapped URL lost path or query")
 	}
 	for raw, escaped := range map[string]string{
+		"a\tb.png":          "a%09b.png",
 		"100% done.txt":     "100%25%20done.txt",
 		"100%25%20done.txt": "100%25%20done.txt",
 		"Ф%2Fb%2B1.pdf":     "%D0%A4%2Fb%2B1.pdf",
@@ -175,15 +176,21 @@ func TestAttachmentAlias(t *testing.T) {
 		}
 	}
 	for _, path := range []string{"/api/users", "/attachment/", "/attachment/../api", "/attachment/%2e%2e%2fapi", "/attachment/%5cfile"} {
-		expectFailure(t, "attachment", func() { j.attachmentURL("https://faq.invalid" + path) })
+		if j.attachmentURL("https://faq.invalid"+path) != "" {
+			t.Fatal("unsafe attachment URL accepted")
+		}
 	}
-	expectFailure(t, "attachment", func() { j.attachmentURL("https://faq.invalid:8443" + tail) })
+	if j.attachmentURL("https://faq.invalid:8443"+tail) != "" {
+		t.Fatal("unsafe attachment URL accepted")
+	}
 }
 
 func TestAttachmentPolicy(t *testing.T) {
 	j := job{config: config{hosts: map[string]bool{"files.example.invalid": true}}}
 	for _, u := range []string{"http://files.example.invalid/file", "https://files.example.invalid.other/file", "https://files.example.invalid@other/file", "https://user@files.example.invalid/file", "https://files.example.invalid:9999/x"} {
-		expectFailure(t, "attachment", func() { j.attachmentURL(u) })
+		if j.attachmentURL(u) != "" {
+			t.Fatal("unsafe attachment URL accepted")
+		}
 	}
 	for _, name := range []string{"demo.sh", "app.EXE", "payload.js", "photo.jpg.exe", "demo.html", "x.lnk"} {
 		if !strings.HasSuffix(suffix(name, "text/plain", []byte("sample content")), ".blocked") {

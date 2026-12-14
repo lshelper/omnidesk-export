@@ -38,24 +38,30 @@ final class AttachmentArchive
             $id = self::number($item['file_id'] ?? null, 1);
             $log?->stage('attachment', $context + ['file' => $id]);
             $size = self::number($item['file_size'] ?? null, 0);
-            if (isset($files[$id]) || !is_string($item['url'] ?? null)
+            if (isset($files[$id])
                 || !is_string($item['file_name'] ?? null) || !is_string($item['mime_type'] ?? '')) {
                 throw new RuntimeException("Invalid attachment case=$caseId message=$messageId");
             }
             if ($size > 077777777777) {
                 throw new RuntimeException('Attachment exceeds ustar size limit');
             }
+            $url = is_string($item['url'] ?? null) ? $item['url'] : '';
             $mail = $item['file_name'] === 'email_html_version.html'
                 && ($item['mime_type'] ?? null) === 'text/html'
-                && $client->accountAttachment($item['url'], $host);
+                && $client->accountAttachment($url, $host);
             $limit = $mail ? $size + self::MAIL_ALLOWANCE : $size;
+            try {
+                $download = $client->prepareDownload($url, $host, $limit);
+            } catch (InvalidAttachmentUrl) {
+                $download = null;
+            }
             $files[$id] = [
                 'mail' => $mail,
                 'limit' => $limit,
                 'file_name' => $item['file_name'],
                 'file_size' => $size,
                 'mime_type' => $item['mime_type'] ?? null,
-                'download' => $client->prepareDownload($item['url'], $host, $limit),
+                'download' => $download,
             ];
         }
 
@@ -135,7 +141,6 @@ final class AttachmentArchive
             $this->log->stage('attachment', $context + ['file' => $id]);
             $path = "$caseId/$messageId/$id";
             $size = $item['file_size'];
-            $this->disk->beforeDownload($item['limit']);
             $files[$id] = [
                 'file_id' => $id,
                 'file_name' => $item['file_name'],
@@ -143,6 +148,15 @@ final class AttachmentArchive
                 'mime_type' => $item['mime_type'] ?? null,
                 'path' => null,
             ];
+            if ($item['download'] === null) {
+                $files[$id]['error'] = 'invalid_attachment_url';
+                $this->log->event('ATTACHMENT_SKIPPED', $context + [
+                    'file' => $id,
+                    'reason' => 'invalid_attachment_url',
+                ], 'WARN');
+                continue;
+            }
+            $this->disk->beforeDownload($item['limit']);
             $inline = !empty($item['inline']);
             if ($inline) {
                 $files[$id]['inline'] = true;

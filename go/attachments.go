@@ -136,21 +136,33 @@ func isHex(c byte) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
 }
 
+// Empty means the URL was rejected. Never pass it to the HTTP client.
 func (j *job) attachmentURL(raw string) string {
 	path, query, has := strings.Cut(raw, "?")
-	require(!strings.Contains(raw, "\\") && !match("[[:cntrl:]]", raw) && !strings.ContainsAny(query, " #"), "invalid attachment URL")
 	scheme, rest, ok := strings.Cut(path, "://")
 	authority, filename, slash := strings.Cut(rest, "/")
-	require(ok && slash && strings.EqualFold(scheme, "https") && !strings.Contains(authority, "#"), "invalid attachment URL")
+	if !ok || !slash || !strings.EqualFold(scheme, "https") || strings.Contains(authority, "#") ||
+		strings.Contains(raw, "\\") || strings.ContainsAny(query, " #") {
+		return ""
+	}
+	// Omni returns literal tabs in the last path segment. Keep signed queries intact.
+	start := strings.LastIndexByte(path, '/') + 1
+	if match("[[:cntrl:]]", path[:start]) || match("[[:cntrl:]]", query) ||
+		match("[[:cntrl:]]", strings.ReplaceAll(path[start:], "\t", "")) {
+		return ""
+	}
 	u, e := url.Parse("https://" + authority + "/" + escapeAttachmentPath(filename))
-	require(e == nil && u.Scheme == "https" && u.User == nil && u.Path != "", "invalid attachment URL")
+	if e != nil || u.Host == "" || u.User != nil || u.Path == "" {
+		return ""
+	}
 	if j.attachmentAliases[strings.TrimSuffix(strings.ToLower(u.Host), ":443")] {
-		// Only the account may receive credentials. Never forward arbitrary API paths.
-		require(strings.HasPrefix(u.EscapedPath(), "/attachment/") && len(u.Path) > len("/attachment/") &&
-			!match("(^|/)[.]{1,2}(/|$)", u.Path) && !strings.ContainsAny(u.Path, "\\\x00\r\n"), "invalid mapped attachment path")
+		if !strings.HasPrefix(u.EscapedPath(), "/attachment/") || len(u.Path) <= len("/attachment/") ||
+			match("(^|/)[.]{1,2}(/|$)", u.Path) || strings.ContainsAny(u.Path, "\\\x00\r\n") {
+			return ""
+		}
 		u.Host = j.Host
-	} else {
-		require(sameAccountOrigin(u.Host, j.Host) || j.hosts[strings.ToLower(u.Host)], "unexpected attachment host")
+	} else if !sameAccountOrigin(u.Host, j.Host) && !j.hosts[strings.ToLower(u.Host)] {
+		return ""
 	}
 	if has {
 		u.RawQuery = query
@@ -190,8 +202,7 @@ func (j *job) prepareAttachments(caseID, messageID string, raw any) []attachment
 		require(ok, "missing attachment name")
 		_, validMIME := item["mime_type"].(string)
 		require(item["mime_type"] == nil || validMIME, "invalid attachment mime_type")
-		rawURL, ok := item["url"].(string)
-		require(ok, "invalid attachment URL")
+		rawURL, _ := item["url"].(string)
 		out = append(out, attachment{
 			id: n, size: size, name: name, mime: item["mime_type"],
 			target: j.attachmentURL(rawURL),
@@ -206,6 +217,17 @@ func (j *job) download(caseID, messageID string, items []attachment) []object {
 	out := make([]object, 0, len(items))
 	for _, item := range items {
 		j.stage = "attachment case=" + caseID + " message=" + messageID + " file=" + str(item.id)
+		meta := object{
+			"file_id": item.id, "file_name": item.name, "mime_type": item.mime,
+			"file_size": item.size, "path": nil,
+		}
+		if item.target == "" {
+			meta["error"] = "invalid_attachment_url"
+			j.event("WARN", "ATTACHMENT_SKIPPED", " ", j.stage, " reason=invalid_attachment_url")
+			out = append(out, meta)
+			j.stage = previousStage
+			continue
+		}
 		limit := item.size
 		target, err := url.Parse(item.target)
 		check(err)
@@ -218,10 +240,6 @@ func (j *job) download(caseID, messageID string, items []attachment) []object {
 			limit = inlineLimit
 		}
 		j.space(limit + 2048)
-		meta := object{
-			"file_id": item.id, "file_name": item.name, "mime_type": item.mime,
-			"file_size": item.size, "path": nil,
-		}
 		base := caseID + "/" + messageID + "/" + str(item.id)
 		if item.inline {
 			meta["inline"] = true

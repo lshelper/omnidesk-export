@@ -246,17 +246,25 @@ final class ExportClient
 
     public function prepareDownload(string $url, string $host, int $size): \Closure
     {
+        // A tab may be part of the filename, never the authority or signed query.
+        $path = explode('?', $url, 2)[0];
+        $slash = strrpos($path, '/');
+        if ($slash !== false && str_contains($path, "\t")) {
+            $url = substr($path, 0, $slash + 1)
+                . str_replace("\t", '%09', substr($path, $slash + 1))
+                . substr($url, strlen($path));
+        }
         if (!preg_match('~^https://([^/]+)/([^?]*)(.*)$~iD', $url, $parts)
             || strpos($url, '\\') !== false || preg_match('/[\x00-\x1f\x7f]/', $url)
             || strpbrk($parts[3], ' #') !== false) {
-            throw new RuntimeException('Invalid attachment URL or unexpected host');
+            throw new InvalidAttachmentUrl('Invalid attachment URL or unexpected host');
         }
         $authority = strtolower($parts[1]);
         if (isset($this->attachmentAliases[preg_replace('/:443$/D', '', $authority)])) {
             $decoded = rawurldecode($parts[2]);
             if (!str_starts_with($parts[2], 'attachment/') || $decoded === 'attachment/'
                 || preg_match('~(^|/)[.]{1,2}(/|$)~', $decoded) || strpbrk($decoded, "\\\0\r\n") !== false) {
-                throw new RuntimeException('Invalid mapped attachment path');
+                throw new InvalidAttachmentUrl('Invalid mapped attachment path');
             }
             $parts[1] = $authority = $host;
         }
@@ -264,7 +272,7 @@ final class ExportClient
         $options = ['decode_content' => true];
         if (!$sameOrigin) {
             if (!in_array($authority, $this->attachmentHosts, true)) {
-                throw new RuntimeException('Invalid attachment URL or unexpected host');
+                throw new InvalidAttachmentUrl('Invalid attachment URL or unexpected host');
             }
             $options['auth'] = null;
         }
