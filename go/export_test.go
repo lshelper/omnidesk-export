@@ -103,9 +103,10 @@ func TestAttachmentPrefix(t *testing.T) {
 
 func TestCheckpoint(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "case-42")
-	savePart(path, object{"case_id": 42})
+	j := job{dir: filepath.Dir(path)}
+	j.saveTicket(path, object{"case_id": 42})
 	var record object
-	if !loadPart(path, &record) || str(record["case_id"]) != "42" {
+	if !j.loadTicket(path, &record) || str(record["case_id"]) != "42" {
 		t.Fatal("invalid checkpoint")
 	}
 	b, e := os.ReadFile(path)
@@ -116,7 +117,27 @@ func TestCheckpoint(t *testing.T) {
 	if e := os.WriteFile(path, b, 0600); e != nil {
 		t.Fatal(e)
 	}
-	expectFailure(t, "checksum", func() { loadPart(path, &record) })
+	expectFailure(t, "checksum", func() { j.loadTicket(path, &record) })
+}
+
+func TestTicketScope(t *testing.T) {
+	j := job{dir: t.TempDir(), config: config{Flags: map[string]bool{"metadataOnly": true}}}
+	path := j.path("case-42")
+	ticket := object{"case_id": 42, "subject": "", "messages": []any{object{"content": "private"}}}
+	var record object
+	other := j
+	other.dir = filepath.Join(j.dir, "another-job")
+	other.saveTicket(path, ticket)
+	expectFailure(t, "another export", func() { j.loadTicket(path, &record) })
+	other.dir = j.dir
+	other.Flags = map[string]bool{"metadataOnly": false}
+	other.saveTicket(path, ticket)
+	expectFailure(t, "another export", func() { j.loadTicket(path, &record) })
+	j.saveTicket(path, ticket)
+	expectFailure(t, "message content", func() { j.loadTicket(path, &record) })
+	ticket["subject"] = "private"
+	j.saveTicket(path, ticket)
+	expectFailure(t, "ticket content", func() { j.loadTicket(path, &record) })
 }
 
 func TestAttachmentPolicy(t *testing.T) {
@@ -165,7 +186,7 @@ func TestFailedTarReplacement(t *testing.T) {
 	message := object{"message_id": 1, "author": "user", "note": 0, "attachments": []any{attachment}}
 	ticket := object{"case_id": 10, "messages": []any{message}}
 	part := j.path("case-10")
-	savePart(part, ticket)
+	j.saveTicket(part, ticket)
 	j.validateBlobs(ticket)
 	atomic(blob, []byte("other"))
 	expectFailure(t, "attachment integrity", func() {

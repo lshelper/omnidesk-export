@@ -182,7 +182,7 @@ func (j *job) writeRows(parts []string, d dictionaries, stats map[string]int) []
 	}
 	for _, part := range parts {
 		var t object
-		require(loadPart(part, &t), "missing ticket")
+		require(j.loadTicket(part, &t), "missing ticket")
 		normalizeIntegers(t)
 		if j.on("resolveNames") {
 			d.resolve(t)

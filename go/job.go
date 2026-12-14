@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -138,8 +139,40 @@ func savePart(path string, v any) string {
 	return checksum
 }
 
-func loadPart(path string, v any) bool {
-	return readPart(path, v, "")
+func (j *job) exportSignature() string {
+	return hash(encode([]any{filepath.Base(j.dir), j.config, j.email}))
+}
+
+type ticketCheckpoint struct {
+	Export string `json:"export"`
+	Ticket object `json:"ticket"`
+}
+
+func (j *job) saveTicket(path string, ticket object) {
+	savePart(path, ticketCheckpoint{Export: j.exportSignature(), Ticket: ticket})
+}
+
+// Verify the job and ticket again when reading for final packaging.
+func (j *job) loadTicket(path string, dest *object) bool {
+	var part ticketCheckpoint
+	if !readPart(path, &part, "") {
+		return false
+	}
+	require(part.Export == j.exportSignature(), "ticket belongs to another export")
+	ticket := part.Ticket
+	require(filepath.Base(path) == "case-"+str(id(ticket["case_id"])), "case checkpoint mismatch")
+	if j.on("metadataOnly") {
+		require(ticket["subject"] == "" && ticket["rating_comment"] == nil &&
+			ticket["client"] == nil && ticket["channel_source"] == nil && ticket["custom_fields"] == nil,
+			"unexpected ticket content in metadata checkpoint")
+		for _, raw := range list(ticket["messages"]) {
+			m := obj(raw)
+			require(m["content"] == "" && m["content_html"] == nil && m["rating_comment"] == nil &&
+				m["attachments"] == nil, "unexpected message content in metadata checkpoint")
+		}
+	}
+	*dest = ticket
+	return true
 }
 
 func readPart(path string, v any, expected string) bool {
@@ -166,7 +199,7 @@ type dayCheckpoint struct {
 type exportState struct {
 	DictionaryHash string          `json:"dictionaries_sha256,omitempty"`
 	Complete       bool            `json:"complete"`
-	Signature      string          `json:"go_v4"`
+	Signature      string          `json:"go_v5"`
 	Days           []dayCheckpoint `json:"days"`
 }
 
@@ -234,7 +267,7 @@ func (j *job) collect(parts []string, state exportState, d dictionaries) {
 		for _, t := range tickets {
 			path := parts[done]
 			var full object
-			if !loadPart(path, &full) {
+			if !j.loadTicket(path, &full) {
 				require(state.DictionaryHash == "", "missing ticket after dictionary checkpoint")
 				j.space(0)
 				id := str(t["case_id"])
@@ -244,9 +277,9 @@ func (j *job) collect(parts []string, state exportState, d dictionaries) {
 				atomic(marker, []byte(id))
 				j.enrich(t)
 				j.space(int64(len(encode(t))) + 128)
-				savePart(path, t)
+				j.saveTicket(path, t)
 				added++
-				require(loadPart(path, &full), "missing saved case")
+				require(j.loadTicket(path, &full), "missing saved case")
 			} else if j.on("attachments") {
 				j.validateBlobs(full)
 			}
@@ -275,7 +308,7 @@ func (j *job) initialState() exportState {
 	j.stage = "initialize"
 	statePath := j.path("state.json")
 	// Email identifies the API principal. Rotating its secret is safe.
-	signature := hash(encode([]any{j.config, j.email}))
+	signature := j.exportSignature()
 	state := exportState{Signature: signature, Days: []dayCheckpoint{}}
 	require(!exists(j.path("manifest.json")), "export already complete")
 	// A verified ZIP can outlive its external manifest, including for older jobs

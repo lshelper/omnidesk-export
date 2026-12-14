@@ -361,7 +361,7 @@ def run(cmd, root, fmt):
         journal = (job / "export.log").read_bytes()
         legacy = json.loads(state)
         if root.name.startswith("go-"):
-            legacy["go_v3"] = legacy.pop("go_v4")
+            legacy["go_v4"] = legacy.pop("go_v5")
         else:
             legacy["indexVersion"] = 10
         (job / "state.json").write_text(json.dumps(legacy))
