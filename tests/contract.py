@@ -230,6 +230,12 @@ def run(cmd, root, fmt):
                 assert busy.returncode and b"already running" in busy.stderr.lower(), busy
                 assert not list(root.glob("????????????????")) and not REQUESTS
 
+        oversized = ["--minFreeGb=1000000" if arg == "--minFreeGb=1" else arg for arg in args]
+        low_disk = subprocess.run(oversized, env=env, capture_output=True, timeout=10)
+        assert low_disk.returncode and b"disk space" in low_disk.stderr.lower(), low_disk
+        assert b"Directory:" not in low_disk.stdout and not list(root.glob("????????????????"))
+        assert not REQUESTS
+
         empty = root / "1234567890abcdef"
         empty.mkdir(mode=0o700)
         unknown = subprocess.run([*args, "--resume=" + empty.name], env=env, capture_output=True, timeout=30)

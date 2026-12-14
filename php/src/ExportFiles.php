@@ -34,11 +34,15 @@ final class ExportFiles
         $this->format = $options['format'];
         $this->rateState = new ExportRateState(dirname($directory), $options['host']);
         try {
-            // Hold the same account lock from directory creation through publication.
-            if ($createDirectory && !mkdir($directory, 0700)) {
-                throw new RuntimeException('Cannot create export');
-            }
             $this->log = $log ?? new ExportLog();
+            if ($createDirectory) {
+                // Check the parent under the account lock before creating any job files.
+                $parentDisk = new ExportDisk(dirname($directory), $minFreeGb, $this->log);
+                $parentDisk->check();
+                if (!mkdir($directory, 0700)) {
+                    throw new RuntimeException('Cannot create export');
+                }
+            }
             $this->disk = new ExportDisk($directory, $minFreeGb, $this->log);
             $this->initialize($directory, $options);
         } catch (\Throwable $error) {

@@ -286,6 +286,7 @@ func (j *job) run() {
 	id := j.resume
 	event := "RESUME"
 	if id == "" {
+		j.space(0)
 		var b [8]byte
 		_, e := rand.Read(b[:])
 		check(e)
