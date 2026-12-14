@@ -43,11 +43,13 @@ class API(BaseHTTPRequestHandler):
     auth = AUTH
     fail_once = False
     case_override = {}
+    message_override = {}
     invalid_text = None
     message_case = 11
     block_zip = None
     expanded = False
     quota_test = False
+    retry_at = None
     resume_at = None
     timeout_once = False
     estimate = False
@@ -112,6 +114,7 @@ class API(BaseHTTPRequestHandler):
             staff = dict(message_id=2, note=False, staff_id=8, content="Reply", sent_at=SENT,
                          rating="middle", rating_comment="Message feedback", rated_staff_id=9,
                          created_at=DATE.replace("00:00:00", "00:02:00"))
+            staff.update(API.message_override)
             note = dict(message_id=3, note=True, staff_id=8, content="internal")
             if API.estimate:
                 note["attachments"] = [dict(items[0], file_size="1073741824")]
@@ -232,17 +235,21 @@ def inspect(folder, fmt):
 def check_invalid_fields(args, env, root):
     API.expanded = False
     API.estimate = False
-    for field, value in [
-        ("custom_fields", [{"cf_1": "private-value"}]),
+    for target, field, value in [
+        (API.case_override, "custom_fields", [{"cf_1": "private-value"}]),
+        (API.case_override, "channel_source", {"address": "private-value"}),
+        (API.case_override, "subject", ["private-value"]),
+        (API.message_override, "content", {"body": "private-value"}),
+        (API.message_override, "content_html", ["private-value"]),
     ]:
         output = root / field
         output.mkdir(mode=0o700)
-        API.case_override = {field: value}
+        target[field] = value
         try:
-            failed = subprocess.run([*args, "--customFields=cf_1", "--dictionaries=0"],
+            failed = subprocess.run([*args, "--customFields=cf_1", "--includeSource=1", "--dictionaries=0"],
                                     env=dict(env, OMNIDESK_OUTPUT=str(output)), capture_output=True, timeout=10)
         finally:
-            API.case_override = {}
+            target.clear()
         assert failed.returncode and field.encode() in failed.stderr, failed
         job, = output.glob("????????????????")
         assert not (job / "export.zip").exists() and not (job / "manifest.json").exists()

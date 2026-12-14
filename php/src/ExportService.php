@@ -320,6 +320,11 @@ final class ExportService
     private function ticket(int $id, array $case, array $options): array
     {
         $metadataOnly = $options['metadataOnly'];
+        foreach (['channel', 'status', 'subject'] as $field) {
+            if (isset($case[$field]) && !is_string($case[$field])) {
+                throw new RuntimeException("Invalid $field case=$id");
+            }
+        }
         $labels = $case['labels'] ?? [];
         if (!is_array($labels) || array_values($labels) !== $labels) {
             throw new RuntimeException("Invalid labels case=$id");
@@ -700,6 +705,13 @@ final class ExportService
                     throw new RuntimeException("Invalid sent_at case=$id message=$messageId");
                 }
                 [$rating, $comment] = $this->rating($row, $id, $options['metadataOnly']);
+                if (!$options['metadataOnly']) {
+                    foreach (['content', 'content_html'] as $field) {
+                        if (isset($row[$field]) && !is_string($row[$field])) {
+                            throw new RuntimeException("Invalid $field case=$id message=$messageId");
+                        }
+                    }
+                }
                 $message = [
                     'message_id' => $messageId,
                     'created_at' => $row['created_at'] ?? '',

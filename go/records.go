@@ -49,9 +49,7 @@ func (j *job) ticket(row object, from, to int64) object {
 	created, ok := parseTime(t["created_at"])
 	require(ok && created.Unix() >= from && created.Unix() <= to, "date filter mismatch")
 	for _, k := range []string{"status", "channel", "subject"} {
-		if t[k] == nil {
-			t[k] = ""
-		}
+		t[k] = textField(row, k)
 	}
 	require(j.Status == "" || j.Status == t["status"], "status filter mismatch")
 	require(j.Group == "" || j.Group == str(t["group_id"]), "group filter mismatch")
@@ -99,7 +97,7 @@ func (j *job) ticket(row object, from, to int64) object {
 		t["subject"] = ""
 	}
 	if j.on("includeSource") {
-		t["channel_source"] = opt(row["channel_source"])
+		t["channel_source"] = opt(textField(row, "channel_source"))
 	}
 	if j.Custom != "" {
 		fields := object{}
@@ -131,11 +129,19 @@ func bit(v any) int {
 
 var breaks = regexp.MustCompile(" *[\\r\\n]( *[\\r\\n])* *")
 
-func messageText(row object) string {
-	if content := str(row["content"]); strings.TrimSpace(content) != "" {
+func textField(row object, field string) string {
+	if row[field] == nil {
+		return ""
+	}
+	text, ok := row[field].(string)
+	require(ok, "invalid "+field)
+	return text
+}
+
+func messageText(content, source string) string {
+	if strings.TrimSpace(content) != "" {
 		return content
 	}
-	source := str(row["content_html"])
 	if source == "" {
 		return ""
 	}
@@ -278,10 +284,11 @@ func (j *job) messages(caseID string, estimate *attachmentEstimate, weight int) 
 			}
 		} else {
 			if !j.on("metadataOnly") {
-				m["content"] = messageText(row)
-			}
-			if j.on("includeHtml") {
-				m["content_html"] = str(row["content_html"])
+				source := textField(row, "content_html")
+				m["content"] = messageText(textField(row, "content"), source)
+				if j.on("includeHtml") {
+					m["content_html"] = source
+				}
 			}
 			if j.on("attachments") {
 				m["attachments"] = j.download(caseID, str(m["message_id"]), row["attachments"])
