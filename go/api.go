@@ -210,6 +210,39 @@ func optionalID(v any) any {
 	return integer(v)
 }
 
+// json.Valid checks escape syntax but encoding/json replaces unpaired
+// UTF-16 surrogates with U+FFFD. Consume escapes in pairs so a literal
+// backslash followed by "uD800" remains ordinary text.
+func validAPIJSON(data []byte) bool {
+	if !utf8.Valid(data) || !json.Valid(data) {
+		return false
+	}
+	for {
+		i := bytes.IndexByte(data, '\\')
+		if i < 0 {
+			return true
+		}
+		data = data[i+1:]
+		if data[0] != 'u' {
+			data = data[1:]
+			continue
+		}
+		unit, _ := strconv.ParseUint(string(data[1:5]), 16, 16)
+		data = data[5:]
+		if unit < 0xD800 || unit > 0xDFFF {
+			continue
+		}
+		if unit >= 0xDC00 || len(data) < 6 || data[0] != '\\' || data[1] != 'u' {
+			return false
+		}
+		low, _ := strconv.ParseUint(string(data[2:6]), 16, 16)
+		if low < 0xDC00 || low > 0xDFFF {
+			return false
+		}
+		data = data[6:]
+	}
+}
+
 func (j *job) json(path string) []byte {
 	var b []byte
 	j.get(path, false, func(r io.Reader) error {
@@ -217,9 +250,7 @@ func (j *job) json(path string) []byte {
 		b, e = io.ReadAll(io.LimitReader(r, (128<<20)+1))
 		return e
 	})
-	// encoding/json silently replaces malformed UTF-8 with U+FFFD.
-	require(utf8.Valid(b), "invalid UTF-8 in API JSON")
-	require(len(b) <= 128<<20 && json.Valid(b), "invalid API JSON or response too large")
+	require(len(b) <= 128<<20 && validAPIJSON(b), "invalid API JSON or response too large")
 	return b
 }
 

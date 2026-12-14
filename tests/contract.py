@@ -41,7 +41,7 @@ def page(kind, *rows):
 class API(BaseHTTPRequestHandler):
     auth = AUTH
     fail_once = False
-    invalid_utf8 = False
+    invalid_text = None
     timeout_once = False
     estimate = False
     history_attempt = 0
@@ -121,8 +121,8 @@ class API(BaseHTTPRequestHandler):
                         event["value"] = "closed"
                 routes["cases/10/changelog.json"] = {"total_count": 2, "changelog": [event]}
             data = json.dumps(routes[path[5:]]).encode()
-            if path == "/api/cases/11/messages.json" and API.invalid_utf8:
-                data = data.replace(b'"message_id": 4', b'"message_id": 4, "content": "Re\xffply"')
+            if path == "/api/cases/11/messages.json" and API.invalid_text:
+                data = data.replace(b'"message_id": 4', b'"message_id": 4, "content": "Re' + API.invalid_text + b'ply"')
         self.send_response(200)
         self.send_header("Content-Length", str(len(data)))
         if self.server is files:
@@ -307,14 +307,15 @@ def run(cmd, root, fmt):
             reject_resume(env)
             assert previous_tar.read_bytes() == saved_tar
             blob.write_bytes(payload)
-        API.invalid_utf8 = True
-        damaged = subprocess.run(args, env=env, capture_output=True, timeout=30)
-        API.invalid_utf8 = False
-        assert damaged.returncode and b"JSON" in damaged.stderr, damaged
-        assert REQUESTS == ["/api/cases/11/messages.json"], REQUESTS
-        assert not (job / "export.zip").exists() and not (job / "manifest.json").exists()
-        assert (job / "state.json").read_bytes() == state
-        REQUESTS.clear()
+        for invalid_text in (b"\xff", br"\ud800", br"\udfff"):
+            API.invalid_text = invalid_text
+            damaged = subprocess.run(args, env=env, capture_output=True, timeout=30)
+            API.invalid_text = None
+            assert damaged.returncode and b"JSON" in damaged.stderr, damaged
+            assert REQUESTS == ["/api/cases/11/messages.json"], REQUESTS
+            assert not (job / "export.zip").exists() and not (job / "manifest.json").exists()
+            assert (job / "state.json").read_bytes() == state
+            REQUESTS.clear()
         env["OMNIDESK_API_KEY"] = "rotated-test-key"
         API.auth = "Basic " + base64.b64encode(b"agent@example.invalid:rotated-test-key").decode()
     result = subprocess.run(args, env=env, capture_output=True, timeout=30)

@@ -21,6 +21,24 @@ func expectFailure(t *testing.T, want string, run func()) {
 	run()
 }
 
+func TestAPIUnicode(t *testing.T) {
+	for _, raw := range []string{
+		`"\uD83D\ude00"`, `"\\ud800"`, `"\ufffd"`, `"Привет 🙂"`, `"\ud7ff\ue000"`,
+	} {
+		if !validAPIJSON([]byte(raw)) {
+			t.Errorf("rejected %s", raw)
+		}
+	}
+	for _, raw := range []string{
+		`"\uD800"`, `"\uDC00"`, `"\ud800\u0041"`, `"\ud800\\udc00"`,
+		`{"\uDFFF":1}`, `["\ud800","\udc00"]`, `"\ud8"`,
+	} {
+		if validAPIJSON([]byte(raw)) {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}
+
 func TestRate(t *testing.T) {
 	for _, test := range []struct {
 		limit     int
