@@ -143,7 +143,7 @@ func normalizeIntegers(value any) any {
 	return value
 }
 
-func (j *job) writeRows(parts []string, d dictionaries, stats map[string]int) []string {
+func (j *job) writeRows(parts []indexedTicket, d dictionaries, stats map[string]int) []string {
 	files := []string{}
 	var outputs []*os.File
 	create := func(name string) *os.File {
@@ -182,7 +182,7 @@ func (j *job) writeRows(parts []string, d dictionaries, stats map[string]int) []
 	}
 	for _, part := range parts {
 		var t object
-		require(j.loadTicket(part, &t), "missing ticket")
+		require(j.loadIndexedTicket(part, &t), "missing ticket")
 		normalizeIntegers(t)
 		if j.on("resolveNames") {
 			d.resolve(t)
@@ -236,7 +236,7 @@ func (j *job) writeRows(parts []string, d dictionaries, stats map[string]int) []
 	return files
 }
 
-func (j *job) packageFiles(parts []string, d dictionaries, missing map[string][]any, dictionaryHash string) {
+func (j *job) packageFiles(parts []indexedTicket, d dictionaries, missing map[string][]any, dictionaryHash string) {
 	j.stage = "package"
 	stats := map[string]int{
 		"tickets":             len(parts),

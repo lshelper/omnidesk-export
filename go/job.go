@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -212,10 +214,29 @@ func (j *job) readDay(day dayCheckpoint) []object {
 	return tickets
 }
 
-func (j *job) index(state *exportState) []string {
+type indexedTicket struct {
+	path   string
+	digest [sha256.Size]byte
+}
+
+// The checkpoint contains the indexed fields plus the fields added by enrich.
+// Compare only the indexed data so existing checkpoints remain usable.
+func (j *job) loadIndexedTicket(ref indexedTicket, dest *object) bool {
+	if !j.loadTicket(ref.path, dest) {
+		return false
+	}
+	indexed := maps.Clone(*dest)
+	for _, key := range []string{"messages", "first_staff_reply_seconds", "history", "client"} {
+		delete(indexed, key)
+	}
+	require(sha256.Sum256(encode(indexed)) == ref.digest, "ticket does not match day index; start a new export")
+	return true
+}
+
+func (j *job) index(state *exportState) []indexedTicket {
 	j.stage = "index"
 	j.event("INFO", "INDEX_START")
-	var parts []string
+	var parts []indexedTicket
 	seen := map[string]bool{}
 	end := date(j.To)
 	n := 0
@@ -235,7 +256,10 @@ func (j *job) index(state *exportState) []string {
 			key := str(id(t["case_id"]))
 			require(!seen[key], "duplicate case in index")
 			seen[key] = true
-			parts = append(parts, j.path("case-"+key))
+			parts = append(parts, indexedTicket{
+				path:   j.path("case-" + key),
+				digest: sha256.Sum256(encode(t)),
+			})
 		}
 		if !committed {
 			// Publish the day before advancing state. A crash in between leaves an
@@ -253,7 +277,7 @@ func (j *job) index(state *exportState) []string {
 	return parts
 }
 
-func (j *job) collect(parts []string, state exportState, d dictionaries) {
+func (j *job) collect(parts []indexedTicket, state exportState, d dictionaries) {
 	start := time.Now()
 	done, added := 0, 0
 	marker := j.path("active-case")
@@ -265,9 +289,9 @@ func (j *job) collect(parts []string, state exportState, d dictionaries) {
 	for _, day := range state.Days {
 		tickets := j.readDay(day)
 		for _, t := range tickets {
-			path := parts[done]
+			ref := parts[done]
 			var full object
-			if !j.loadTicket(path, &full) {
+			if !j.loadIndexedTicket(ref, &full) {
 				require(state.DictionaryHash == "", "missing ticket after dictionary checkpoint")
 				j.space(0)
 				id := str(t["case_id"])
@@ -276,10 +300,10 @@ func (j *job) collect(parts []string, state exportState, d dictionaries) {
 				}
 				atomic(marker, []byte(id))
 				j.enrich(t)
-				j.space(int64(len(encode(t))) + 128)
-				j.saveTicket(path, t)
+				j.space(int64(len(encode(t))) + 256)
+				j.saveTicket(ref.path, t)
 				added++
-				require(j.loadTicket(path, &full), "missing saved case")
+				require(j.loadIndexedTicket(ref, &full), "missing saved case")
 			} else if j.on("attachments") {
 				j.validateBlobs(full)
 			}

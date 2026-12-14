@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"os"
@@ -214,7 +215,8 @@ func TestFailedTarReplacement(t *testing.T) {
 	j.validateBlobs(ticket)
 	atomic(blob, []byte("other"))
 	expectFailure(t, "attachment integrity", func() {
-		j.writeRows([]string{part}, nil, map[string]int{})
+		ref := indexedTicket{path: part, digest: sha256.Sum256(encode(object{"case_id": 10}))}
+		j.writeRows([]indexedTicket{ref}, nil, map[string]int{})
 	})
 	b, err := os.ReadFile(old)
 	if err != nil || string(b) != "previous archive" || exists(j.path("attachments.tar.tmp")) {

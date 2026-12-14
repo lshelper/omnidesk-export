@@ -445,6 +445,22 @@ def run(cmd, root, fmt):
             assert previous_output.read_bytes() == b"partial output"
             day.write_bytes(original)
 
+            # Restoring only an old state file can leave newer ticket files behind.
+            rolled_back = json.loads(state)
+            rolled_back["days"] = []
+            (job / "state.json").write_text(json.dumps(rolled_back))
+            API.case_override["subject"] = "changed"
+            try:
+                stale = subprocess.run(args, env=env, capture_output=True, timeout=30)
+            finally:
+                API.case_override.clear()
+            assert stale.returncode and b"does not match day index" in stale.stderr, stale
+            assert REQUESTS == ["/api/cases.json"] and not (job / "export.zip").exists()
+            assert previous_output.read_bytes() == b"partial output"
+            REQUESTS.clear()
+            (job / "state.json").write_bytes(state)
+            day.write_bytes(original)
+
             # A previous TAR must survive a missing or corrupted checkpoint blob.
             previous_tar = job / "attachments.tar"
             with tarfile.open(previous_tar, "w") as tar:
