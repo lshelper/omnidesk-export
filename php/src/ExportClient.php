@@ -324,7 +324,7 @@ final class ExportClient
                 if ($this->log) {
                     $this->log->request($key ?? 'attachment', $attempt > 0);
                 }
-                $response = $this->send($path, $options);
+                $response = $this->send($path, $options, $accountRequest, $started);
                 $status = $response->getStatusCode();
                 if ($accountRequest) {
                     $this->applyLimits($response, $status, $started);
@@ -380,26 +380,30 @@ final class ExportClient
         throw new RuntimeException(sprintf('%s %s attempts=%d', $reason, $context, min(4, $attempt + 1)), $status);
     }
 
-    private function send(string $path, array $options): ResponseInterface
+    private function send(string $path, array $options, bool $accountRequest, float $started): ResponseInterface
     {
-        $errorResponse = null;
+        $headers = null;
         try {
             return $this->http->request('GET', $path, $options + [
                 'http_errors' => false,
                 'allow_redirects' => false,
-                'on_headers' => static function (ResponseInterface $response) use (&$errorResponse): void {
-                    if ($response->getStatusCode() >= 400) {
-                        $errorResponse = $response;
-                    }
+                'on_headers' => static function (ResponseInterface $response) use (&$headers): void {
+                    $headers = $response;
                 },
             ]);
         } catch (TransferException $error) {
-            // Keep the status and retry headers if the error body was interrupted.
-            // A partial success response must never be treated as a completed download.
-            if ($errorResponse === null) {
-                throw $error;
+            if ($headers !== null && $headers->getStatusCode() >= 400) {
+                return $headers;
             }
-            return $errorResponse;
+            // The account may have charged a request even though its body was cut short.
+            if ($accountRequest && $headers !== null) {
+                $this->applyLimits($headers, $headers->getStatusCode(), $started);
+                $this->saveRateState();
+            } elseif ($headers !== null) {
+                // A file server's retry delay stays local to the current download.
+                $this->nextRequest = max($this->nextRequest, microtime(true) + $this->retryAfter($headers));
+            }
+            throw $error;
         }
     }
 

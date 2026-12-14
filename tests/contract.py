@@ -51,6 +51,7 @@ class API(BaseHTTPRequestHandler):
     message_case = 11
     block_zip = None
     expanded = False
+    interrupted_paths = set()
     quota_test = False
     retry_at = None
     resume_at = None
@@ -155,6 +156,20 @@ class API(BaseHTTPRequestHandler):
             if path == "/api/cases/11/messages.json" and API.invalid_text:
                 data = data.replace(b'"message_id": 4', b'"message_id": 4, "content": "Re' + API.invalid_text + b'ply"')
         self.send_response(200)
+        if path in API.interrupted_paths:
+            API.interrupted_paths.remove(path)
+            API.resume_at = time.monotonic() + 2.95
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("api_calls_left", "0")
+            if self.server is files:
+                self.send_header("Retry-After", "3")
+                self.send_header("rate_limit_per_minute", "1")
+            else:
+                self.send_header("retry_after", "2")
+            self.end_headers()
+            self.wfile.write(data[:2])
+            self.close_connection = True
+            return
         self.send_header("Content-Length", str(len(data)))
         if self.server is files:
             # These headers must not slow down or pause the Omni account.
@@ -325,6 +340,9 @@ def run(cmd, root, fmt):
     API.expanded = fmt in ("estimate", "jsonl")
     if API.expanded:
         args += ["--includeActiveChats=1", "--includeMergedCases=1"]
+    API.interrupted_paths = set()
+    if fmt == "csv":
+        API.interrupted_paths = {"/attachment/1/a%20b%231", "/files/2/a%20b%231"}
     API.quota_test = fmt == "csv"
     API.estimate = fmt == "estimate"
     API.retry_at = 0 if fmt == "metadata" else None
@@ -497,7 +515,8 @@ def run(cmd, root, fmt):
     if fmt == "csv":
         assert REQUESTS.count("/api/staff.json") == REQUESTS.count("/api/users/6.json") == 1, REQUESTS
         assert stats["profile_hits"] == "1" and stats["replayed_cases"] == "0", stats
-        assert [int(stats[k]) for k in categories] == [1, 2, 4, 1, 4, 3], stats
+        assert [int(stats[k]) for k in categories] == [1, 2, 4, 1, 4, 5], stats
+        assert stats["retries"] == "2" and not API.interrupted_paths, stats
         archive = folder / "export.zip"
         manifest = folder / "manifest.json"
         journal = (folder / "export.log").read_bytes()
