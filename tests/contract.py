@@ -41,6 +41,7 @@ class API(BaseHTTPRequestHandler):
     auth = AUTH
     fail_once = False
     timeout_once = False
+    estimate = False
     history_attempt = 0
 
     def log_message(self, *_):
@@ -78,6 +79,8 @@ class API(BaseHTTPRequestHandler):
             staff = dict(message_id=2, note=False, staff_id=8, content="Reply",
                          created_at=DATE.replace("00:00:00", "00:02:00"))
             note = dict(message_id=3, note=True, staff_id=8, content="internal")
+            if API.estimate:
+                note["attachments"] = [dict(items[0], file_size="1073741824")]
             event = dict(event="status", value="closed", old_value="open", done_by="staff_7", created_at=DATE)
             routes = {
                 "cases.json": page("case", CASE, dict(CASE, case_id=11, case_number="011")),
@@ -180,6 +183,7 @@ def run(cmd, root, fmt):
         for flag in ("--logInterval=010", "--logInterval=0x10", "--minFreeGb=05", "--minFreeGb=0x1"):
             invalid = subprocess.run([*base, flag, "--estimate=1"], env=env, capture_output=True, timeout=10)
             assert invalid.returncode and not REQUESTS, invalid
+    API.estimate = fmt == "estimate"
     API.timeout_once = fmt == "metadata"
     if fmt == "metadata":
         args += ["--metadataOnly=1", "--dictionaries=0"]
@@ -282,7 +286,17 @@ def run(cmd, root, fmt):
         # Two tickets share one client. Estimate one profile without fetching it.
         assert b"full export ~4 requests" in result.stdout and len(REQUESTS) == 3, result
         assert "/api/users/6.json" not in REQUESTS
-        assert b"messages 3 " in result.stdout and not list(root.glob("????????????????")), result
+        assert b"messages 3 " in result.stdout and b"Attachments " not in result.stdout, result
+        for notes, count, size, gib in [(0, 3, 19, "0.000"), (1, 4, 1073741843, "1.000")]:
+            REQUESTS.clear()
+            preview = subprocess.run([*args, "--attachments=1", f"--notes={notes}"],
+                                     env=env, capture_output=True, timeout=30)
+            assert preview.returncode == 0 and not preview.stderr, preview
+            expected = f"Attachments {count}, download requests {count}, size {size} bytes ({gib} GiB)"
+            assert expected.encode() in preview.stdout, preview
+            assert f"full export ~{4 + count} requests".encode() in preview.stdout, preview
+            assert len(REQUESTS) == 3 and all(path.startswith("/api/") for path in REQUESTS), REQUESTS
+        assert not list(root.glob("????????????????"))
         return
     if fmt == "jsonl":
         assert "/api/cases/10/messages.json" not in REQUESTS

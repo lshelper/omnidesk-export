@@ -174,7 +174,25 @@ func messageText(row object) string {
 	return strings.Trim(breaks.ReplaceAllString(b.String(), "\n"), " \t\r\n")
 }
 
-func (j *job) messages(caseID string) []object {
+type attachmentEstimate struct {
+	count int
+	bytes int64
+}
+
+func (a *attachmentEstimate) add(raw any, weight int) {
+	if raw == nil {
+		return
+	}
+	for _, item := range list(raw) {
+		size := int64(integer(obj(item)["file_size"]))
+		require(size <= 077777777777, "attachment exceeds ustar size")
+		require(size <= (math.MaxInt64-a.bytes)/int64(weight), "attachment estimate too large")
+		a.count += weight
+		a.bytes += size * int64(weight)
+	}
+}
+
+func (j *job) messages(caseID string, estimate *attachmentEstimate, weight int) []object {
 	rows := j.all("cases/"+caseID+"/messages.json", "message", url.Values{"order": {"asc"}})
 	out := []object{}
 	for _, row := range rows {
@@ -201,7 +219,11 @@ func (j *job) messages(caseID string) []object {
 			"author":     author,
 			"content":    "",
 		}
-		if !j.on("estimate") {
+		if estimate != nil {
+			if j.on("attachments") {
+				estimate.add(row["attachments"], weight)
+			}
+		} else {
 			if !j.on("metadataOnly") {
 				m["content"] = messageText(row)
 			}
@@ -307,7 +329,7 @@ func (j *job) history(caseID string) []object {
 func (j *job) enrich(t object) {
 	k := str(t["case_id"])
 	j.stage = "messages case=" + k
-	messages := j.messages(k)
+	messages := j.messages(k, nil, 1)
 	t["messages"] = messages
 	t["first_staff_reply_seconds"] = reply(messages)
 	if j.on("history") {

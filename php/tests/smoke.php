@@ -472,6 +472,8 @@ try {
         'cases' => 2,
         'sample' => 2,
         'messages' => 1,
+        'attachmentCount' => 0,
+        'attachmentBytes' => 0,
         'requests' => 4,
         'seconds' => 4,
     ], 'Wrong filtered estimate for paginated messages');
@@ -738,7 +740,9 @@ try {
         checkExport(!$requests && $error->getMessage() === 'Attachments require message content', 'Metadata guard');
     }
     $service = exportMock($filePages, $requests, $delays);
-    $service->estimate($preview, $downloadOptions, $progress);
+    $estimate = $service->estimate($preview, $downloadOptions, $progress);
+    checkExport($estimate['attachmentCount'] === 1 && $estimate['attachmentBytes'] === 5, 'Note attachment included');
+    checkExport($estimate['requests'] === 3, 'Missing download request in estimate');
     checkExport(count($requests) === 2, 'Estimate downloaded attachments');
 
     mkdir("$dir/no-files", 0700);

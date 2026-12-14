@@ -167,10 +167,22 @@ final class ExportService
             $messages = 0;
             $sampleMessages = 0;
             $messageRequests = 0;
+            $attachmentCount = 0;
+            $attachmentBytes = 0;
             $options['metadataOnly'] = true;
             foreach (array_keys($ids) as $i => $id) {
                 $before = $this->client->requests();
-                $count = count($this->messages($id, $options));
+                $rows = $this->messages($id, $options);
+                $count = count($rows);
+                foreach ($rows as $row) {
+                    foreach ($row['attachmentSizes'] ?? [] as $size) {
+                        if ($size > intdiv(PHP_INT_MAX - $attachmentBytes, $weights[$i])) {
+                            throw new RuntimeException('Attachment estimate too large');
+                        }
+                        $attachmentCount += $weights[$i];
+                        $attachmentBytes += $size * $weights[$i];
+                    }
+                }
                 $sampleMessages += $count;
                 $messages += $count * $weights[$i];
                 $messageRequests += ($this->client->requests() - $before) * $weights[$i];
@@ -187,12 +199,14 @@ final class ExportService
             if (!empty($options['history'])) {
                 $requests += $total;
             }
-            $requests += array_sum($profileWeights);
+            $requests += array_sum($profileWeights) + $attachmentCount;
 
             return [
                 'cases' => $total,
                 'sample' => $sample,
                 'messages' => $messages,
+                'attachmentCount' => $attachmentCount,
+                'attachmentBytes' => $attachmentBytes,
                 'requests' => $requests,
                 'seconds' => $this->client->projectedSeconds($requests),
             ];
@@ -671,12 +685,23 @@ final class ExportService
                 if (!empty($options['includeHtml']) && !$options['metadataOnly']) {
                     $message['content_html'] = $row['content_html'] ?? '';
                 }
-                if ($files !== null) {
+                if (!empty($options['attachments'])) {
                     $attachments = $row['attachments'] ?? [];
                     if (!is_array($attachments)) {
                         throw new RuntimeException("Invalid attachments case=$id message=$messageId");
                     }
-                    $message['attachments'] = $files->attachments($this->client, $id, $messageId, $attachments);
+                    if ($files !== null) {
+                        $message['attachments'] = $files->attachments($this->client, $id, $messageId, $attachments);
+                    } else {
+                        // An estimate only needs the declared sizes, never the signed URLs.
+                        foreach ($attachments as $item) {
+                            $bytes = $this->numericId($item['file_size'] ?? null, 'file_size', $id, 0);
+                            if ($bytes > 077777777777) {
+                                throw new RuntimeException('Attachment exceeds ustar size limit');
+                            }
+                            $message['attachmentSizes'][] = $bytes;
+                        }
+                    }
                 }
                 $messages[] = $message;
             }

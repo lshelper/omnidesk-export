@@ -95,6 +95,7 @@ func (j *job) estimate() {
 			requests += weight
 		}
 	}
+	var files attachmentEstimate
 	messages := 0
 	seen := map[string]bool{}
 	for i, ticket := range tickets {
@@ -102,7 +103,7 @@ func (j *job) estimate() {
 		require(!seen[k], "duplicate sample case")
 		seen[k] = true
 		before := j.requests
-		messages += len(j.messages(k)) * weights[i]
+		messages += len(j.messages(k, &files, weights[i])) * weights[i]
 		requests += (j.requests - before) * weights[i]
 		if (i+1)%10 == 0 {
 			fmt.Printf("Sample %d/%d\n", i+1, sample)
@@ -111,6 +112,11 @@ func (j *job) estimate() {
 	mark := ""
 	if sample < total {
 		mark = "~"
+	}
+	if j.on("attachments") {
+		requests += files.count
+		fmt.Printf("Attachments %s%d, download requests %s%d, size %s%d bytes (%.3f GiB)\n",
+			mark, files.count, mark, files.count, mark, files.bytes, float64(files.bytes)/(1<<30))
 	}
 	seconds := j.projectedSeconds(requests, time.Now())
 	fmt.Printf("Cases %d, messages %s%d (sample %d), full export ~%d requests, ETA ~%s\n", total, mark, messages, sample, requests, duration(seconds))

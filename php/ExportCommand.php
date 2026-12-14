@@ -186,6 +186,18 @@ final class ExportCommand
                 );
                 $result = $service->estimate($root, $options, $progress);
                 $mark = $result['sample'] < $result['cases'] ? '~' : '';
+                if ($options['attachments']) {
+                    printf(
+                        "Attachments %s%d, download requests %s%d, size %s%d bytes (%.3f GiB)\n",
+                        $mark,
+                        $result['attachmentCount'],
+                        $mark,
+                        $result['attachmentCount'],
+                        $mark,
+                        $result['attachmentBytes'],
+                        $result['attachmentBytes'] / 1073741824
+                    );
+                }
                 printf(
                     "Cases %d, messages %s%d (sample %d), full export ~%d requests, ETA ~%s\n",
                     $result['cases'],
