@@ -39,7 +39,6 @@ final class ExportFiles
                 throw new RuntimeException('Cannot create export');
             }
             $this->log = $log ?? new ExportLog();
-            $this->log->open($directory, $options);
             $this->disk = new ExportDisk($directory, $minFreeGb, $this->log);
             $this->initialize($directory, $options);
         } catch (\Throwable $error) {
@@ -72,7 +71,8 @@ final class ExportFiles
             'position' => 0,
             'offsets' => [],
         ];
-        if (is_file("$directory/state.json")) {
+        $resume = is_file("$directory/state.json");
+        if ($resume) {
             $this->state = json_decode(file_get_contents("$directory/state.json"), true, 512, JSON_THROW_ON_ERROR);
             if (($this->state['indexVersion'] ?? null) !== self::INDEX_VERSION) {
                 throw new RuntimeException('Incompatible index. Start a new export without --resume.');
@@ -87,6 +87,10 @@ final class ExportFiles
             if (!empty($options['attachments']) && ($this->state['attachmentPathVersion'] ?? null) !== 2) {
                 throw new RuntimeException('Incompatible index. Start a new attachment export without --resume.');
             }
+        }
+
+        $this->log->open($directory, $options);
+        if ($resume) {
             $this->log->saved($this->state);
             $this->log->event('RESTORE', $this->counts() + ['indexed' => $this->state['indexed'] ?? 0]);
             if (!empty($this->state['complete'])) {

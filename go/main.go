@@ -264,6 +264,7 @@ func (j *job) run() {
 			require(entry.Type()&os.ModeSymlink == 0, "unexpected symlink in export directory")
 		}
 	}
+	state := j.initialState()
 	fmt.Println("Directory:", j.dir)
 	j.log, e = os.OpenFile(j.path("export.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	check(e)
@@ -278,7 +279,7 @@ func (j *job) run() {
 		}
 	}()
 	j.event("INFO", event, " from=", j.From, " to=", j.To, " format=", j.Format, " rpm=", j.rpm)
-	j.export()
+	j.export(state)
 	j.event("INFO", "RESULT", " errors=0", " requests=", j.requests, " warnings=", j.warnings, " duration_s=", int(time.Since(j.started).Seconds()))
 	fmt.Println("Archive:", j.path("export.zip"))
 }

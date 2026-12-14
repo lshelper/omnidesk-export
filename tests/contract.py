@@ -116,6 +116,8 @@ def inspect(folder, fmt):
             assert hashlib.sha256(data).hexdigest() == m["sha256"][name]
             assert all(x not in data for x in (b"sig=private", b"omit-me", b"test-only"))
         assert b"PACKAGE_START" in z.read("export.snapshot.log")
+        if fmt == "jsonl":
+            assert b"RESUME" in z.read("export.snapshot.log")
         assert f"PACKAGE_READY files={len(z.namelist())} " in (folder / "export.log").read_text()
         assert "2025-01-01" in z.read("readme.md").decode()
         if fmt == "metadata":
@@ -178,6 +180,13 @@ def run(cmd, root, fmt):
             assert busy.returncode and b"already running" in busy.stderr.lower(), busy
             assert b"Directory:" not in busy.stdout and not list(root.glob("????????????????")), busy
             assert not REQUESTS
+        empty = root / "1234567890abcdef"
+        empty.mkdir(mode=0o700)
+        unknown = subprocess.run([*args, "--resume=" + empty.name], env=env, capture_output=True, timeout=30)
+        assert unknown.returncode and b"unknown export id" in unknown.stderr.lower(), unknown
+        assert b"Directory:" not in unknown.stdout and not list(empty.iterdir()) and not REQUESTS
+        empty.rmdir()
+
         API.fail_once = True
         result = subprocess.run(args, env=env, capture_output=True, timeout=30)
         assert result.returncode and not API.fail_once, result
@@ -195,7 +204,13 @@ def run(cmd, root, fmt):
             assert not (job / "export.zip").exists()
             assert (job / "state.json").read_bytes() == state
 
+        journal = (job / "export.log").read_bytes()
         reject_resume(dict(env, OMNIDESK_EMAIL="other@example.invalid"))
+        changed = ["--labels=4" if arg == "--labels=3" else arg for arg in args]
+        failed = subprocess.run(changed, env=env, capture_output=True, timeout=30)
+        assert failed.returncode and not REQUESTS and b"Directory:" not in failed.stdout, failed
+        assert (job / "export.log").read_bytes() == journal
+        assert (job / "state.json").read_bytes() == state
         if root.name.startswith("go-"):
             assert json.loads(state)["days"][0]["tickets"] == 2
             day = job / "day-2025-01-01"
@@ -246,6 +261,7 @@ def run(cmd, root, fmt):
     if fmt == "csv":
         archive = folder / "export.zip"
         manifest = folder / "manifest.json"
+        journal = (folder / "export.log").read_bytes()
         saved = manifest.read_bytes()
         checksum = hashlib.sha256(archive.read_bytes()).digest()
         manifest.unlink()
@@ -261,6 +277,7 @@ def run(cmd, root, fmt):
             assert retry.returncode and b"already complete" in retry.stderr and not REQUESTS, retry
             assert (folder / "tickets.csv").exists()
             moved.rename(archive)
+        assert (folder / "export.log").read_bytes() == journal
         manifest.write_bytes(saved)
     return inspect(folder, fmt)
 

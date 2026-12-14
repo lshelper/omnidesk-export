@@ -213,7 +213,7 @@ func (j *job) collect(parts []string, days []dayCheckpoint, d dictionaries) {
 
 var temporaryName = regexp.MustCompile(`^(case-[0-9]+|day-[0-9]{4}-[0-9]{2}-[0-9]{2}|blob-[0-9a-f]{64}|[.](download|tmp)-[0-9]+)$`)
 
-func (j *job) export() {
+func (j *job) initialState() exportState {
 	j.stage = "initialize"
 	statePath := j.path("state.json")
 	// Email identifies the API principal. Rotating its secret is safe.
@@ -224,13 +224,24 @@ func (j *job) export() {
 	// with no completion marker. Never remove it when resuming.
 	require(!exists(j.path("export.zip")), "export.zip already exists; preserve the archive and start a new export")
 	if j.resume != "" {
+		info, err := os.Lstat(statePath)
+		require(!os.IsNotExist(err), "unknown export ID")
+		check(err)
+		require(info.Mode().IsRegular(), "invalid export state file")
 		var previous exportState
 		stateJSON, err := os.ReadFile(statePath)
 		check(err)
 		check(json.Unmarshal(stateJSON, &previous))
 		require(previous.Signature == signature && previous.Days != nil, "use original client, account and options to resume or start a new export")
 		require(!previous.Complete, "export already complete")
-		state = previous
+		return previous
+	}
+	return state
+}
+
+func (j *job) export(state exportState) {
+	statePath := j.path("state.json")
+	if j.resume != "" {
 		j.event("INFO", "RESTORE")
 		// Temporary archives are never published. Keep data files until all
 		// saved days and tickets have passed validation.
