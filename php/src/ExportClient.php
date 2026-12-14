@@ -432,9 +432,6 @@ final class ExportClient
         $items = [];
         foreach ($data as $row) {
             $item = (array)($row->{$key} ?? null);
-            if ($key === 'case' && ($item['custom_fields'] ?? null) instanceof \stdClass) {
-                $item['custom_fields'] = (array)$item['custom_fields'];
-            }
             if ($key === 'message' && is_array($item['attachments'] ?? null)) {
                 foreach ($item['attachments'] as $index => $attachment) {
                     $item['attachments'][$index] = (array)$attachment;

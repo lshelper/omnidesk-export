@@ -42,6 +42,7 @@ def page(kind, *rows):
 class API(BaseHTTPRequestHandler):
     auth = AUTH
     fail_once = False
+    case_override = {}
     invalid_text = None
     message_case = 11
     block_zip = None
@@ -116,7 +117,7 @@ class API(BaseHTTPRequestHandler):
                 note["attachments"] = [dict(items[0], file_size="1073741824")]
             event = dict(event="status", value="closed", old_value="open", done_by="staff_7", created_at=DATE)
             routes = {
-                "cases.json": page("case", CASE, dict(CASE, case_id=11, case_number="011")),
+                "cases.json": page("case", dict(CASE, **API.case_override), dict(CASE, case_id=11, case_number="011")),
                 "groups.json": page("group", dict(group_id=4, group_title="Support")),
                 "staff.json": page("staff", dict(staff_id=7, staff_full_name="Agent"),
                                    dict(staff_id=9, staff_full_name="Reviewer"),
@@ -228,6 +229,27 @@ def inspect(folder, fmt):
         return m, rows, json.loads(z.read("dictionaries.json"))
 
 
+def check_invalid_fields(args, env, root):
+    API.expanded = False
+    API.estimate = False
+    for field, value in [
+        ("custom_fields", [{"cf_1": "private-value"}]),
+    ]:
+        output = root / field
+        output.mkdir(mode=0o700)
+        API.case_override = {field: value}
+        try:
+            failed = subprocess.run([*args, "--customFields=cf_1", "--dictionaries=0"],
+                                    env=dict(env, OMNIDESK_OUTPUT=str(output)), capture_output=True, timeout=10)
+        finally:
+            API.case_override = {}
+        assert failed.returncode and field.encode() in failed.stderr, failed
+        job, = output.glob("????????????????")
+        assert not (job / "export.zip").exists() and not (job / "manifest.json").exists()
+        assert b"private-value" not in failed.stderr + (job / "export.log").read_bytes()
+        REQUESTS.clear()
+
+
 def run(cmd, root, fmt):
     API.auth = AUTH
     API.history_attempt = 0
@@ -247,6 +269,7 @@ def run(cmd, root, fmt):
             invalid_rate = ["--rpm=" + value if arg == "--rpm=100%" else arg for arg in args]
             invalid = subprocess.run([*invalid_rate, "--estimate=1"], env=env, capture_output=True, timeout=10)
             assert invalid.returncode and not REQUESTS, invalid
+        check_invalid_fields(args, env, root)
     API.expanded = fmt in ("estimate", "jsonl")
     if API.expanded:
         args += ["--includeActiveChats=1", "--includeMergedCases=1"]

@@ -156,7 +156,7 @@ final class ExportLog
             $fields['page'] = $page[1];
         }
         $knownFields = [
-            'created_at', 'closed_at', 'group_id', 'labels', 'staff_id', 'user_id', 'rated_staff_id',
+            'created_at', 'closed_at', 'custom_fields', 'group_id', 'labels', 'staff_id', 'user_id', 'rated_staff_id',
             'rating', 'rating_comment', 'case_number', 'first_response_speed', 'status', 'priority', 'channel',
         ];
         if (preg_match('/^(?:Invalid|Filter mismatch:) ([a-z_]+)\b/', $message, $field)

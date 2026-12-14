@@ -110,7 +110,8 @@ func (j *job) ticket(row object, from, to int64) object {
 				}
 			}
 		} else if row["custom_fields"] != nil {
-			require(len(list(row["custom_fields"])) == 0, "invalid custom fields")
+			empty, ok := row["custom_fields"].([]any)
+			require(ok && len(empty) == 0, "invalid custom_fields")
 		}
 		t["custom_fields"] = fields
 	}

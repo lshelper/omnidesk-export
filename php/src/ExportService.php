@@ -380,10 +380,10 @@ final class ExportService
         }
         if ($options['customFields']) {
             $fields = $case['custom_fields'] ?? [];
-            if (!is_array($fields)) {
+            if ($fields !== [] && !($fields instanceof \stdClass)) {
                 throw new RuntimeException("Invalid custom_fields case=$id");
             }
-            $ticket['custom_fields'] = (object)array_intersect_key($fields, array_flip($options['customFields']));
+            $ticket['custom_fields'] = (object)array_intersect_key((array)$fields, array_flip($options['customFields']));
         }
 
         return $ticket;
