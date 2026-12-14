@@ -333,6 +333,12 @@ func (j *job) caseQuery(from, to int64) url.Values {
 			q.Set(k, v)
 		}
 	}
+	if j.on("includeActiveChats") {
+		q.Set("show_active_chats", "true")
+	}
+	if j.on("includeMergedCases") {
+		q.Set("show_merged_cases", "true")
+	}
 	for _, v := range split(j.Labels) {
 		q.Add("labels[]", v)
 	}

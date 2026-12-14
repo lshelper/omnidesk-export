@@ -47,7 +47,9 @@ final class ExportCommand
         $includeHtml = '0',
         $includeClients = '0',
         $includeSource = '0',
-        $customFields = null
+        $customFields = null,
+        $includeActiveChats = '0',
+        $includeMergedCases = '0'
     ): int {
         $mask = umask(0077);
         try {
@@ -74,7 +76,7 @@ final class ExportCommand
             if (!preg_match('/^[1-9][0-9]{0,6}$/D', $minFreeGb) || (int)$minFreeGb > 1000000) {
                 throw new InvalidArgumentException('Use --minFreeGb=1..1000000 GiB');
             }
-            foreach (['history', 'includeHtml', 'includeClients', 'includeSource'] as $name) {
+            foreach (['history', 'includeHtml', 'includeClients', 'includeSource', 'includeActiveChats', 'includeMergedCases'] as $name) {
                 if (!in_array($$name, ['0', '1'], true)) {
                     throw new InvalidArgumentException("Use --$name=0 or 1");
                 }
@@ -112,6 +114,12 @@ final class ExportCommand
                     throw new InvalidArgumentException('Invalid status');
                 }
                 $query['status'] = $status;
+            }
+            if ($includeActiveChats === '1') {
+                $query['show_active_chats'] = 'true';
+            }
+            if ($includeMergedCases === '1') {
+                $query['show_merged_cases'] = 'true';
             }
             if ($labels !== null) {
                 if (!preg_match('/^[1-9][0-9]*(,[1-9][0-9]*){0,19}$/D', $labels)) {

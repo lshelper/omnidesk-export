@@ -588,6 +588,8 @@ final class ExportFiles
                 'group' => $query['group_id'] ?? null,
                 'status' => $query['status'] ?? null,
                 'labels' => $query['labels'] ?? [],
+                'include_active_chats' => isset($query['show_active_chats']),
+                'include_merged_cases' => isset($query['show_merged_cases']),
                 'include_notes' => $options['notes'],
                 'metadata_only' => $options['metadataOnly'],
                 'include_attachments' => $options['attachments'],

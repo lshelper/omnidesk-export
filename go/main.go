@@ -144,7 +144,7 @@ func parse() config {
 	flag.StringVar(&c.rpm, "rpm", "10", "requests per minute or account share, e.g. 30%")
 	flag.IntVar(&c.reserve, "minFreeGb", 5, "reserve in GiB")
 	flag.IntVar(&c.interval, "logInterval", 60, "progress interval in seconds")
-	for _, k := range strings.Fields("notes metadataOnly estimate dictionaries resolveNames attachments history includeHtml includeClients includeSource") {
+	for _, k := range strings.Fields("notes metadataOnly estimate dictionaries resolveNames attachments history includeHtml includeClients includeSource includeActiveChats includeMergedCases") {
 		c.Flags[k] = k == "dictionaries"
 		flag.Func(k, "0 or 1", func(s string) error {
 			if s != "0" && s != "1" {

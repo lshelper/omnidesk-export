@@ -10,6 +10,7 @@ Filters: channel group status labels customFields
 Options: format=jsonl|csv rpm=10|30% resume=ID minFreeGb=5 logInterval=60
 Flags (0 or 1): notes metadataOnly estimate dictionaries (default 1) resolveNames
                 attachments history includeHtml includeClients includeSource
+                includeActiveChats includeMergedCases
 
 HELP;
     exit($argc === 1 ? 1 : 0);

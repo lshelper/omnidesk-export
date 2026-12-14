@@ -45,6 +45,7 @@ class API(BaseHTTPRequestHandler):
     invalid_text = None
     message_case = 11
     block_zip = None
+    expanded = False
     quota_test = False
     resume_at = None
     timeout_once = False
@@ -94,6 +95,8 @@ class API(BaseHTTPRequestHandler):
         else:
             assert path.startswith("/api/")
             if path == "/api/cases.json":
+                for key in ("show_active_chats", "show_merged_cases"):
+                    assert q.get(key) == (["true"] if API.expanded else None)
                 assert q["status"] == ["closed"] and q["labels[]"] == ["3"]
             items = [
                 dict(file_id=i, file_name=name, file_size=len(DATA[i]) if i != 3 else 2,
@@ -159,6 +162,8 @@ def inspect(folder, fmt):
         assert not z.testzip()
         m = json.loads(z.read("manifest.json"))
         assert set(z.namelist()) == set(m["files"]) | {"manifest.json"}
+        assert m["filters"]["include_active_chats"] is API.expanded
+        assert m["filters"]["include_merged_cases"] is API.expanded
         assert m["schema_version"] == "1.6"
         assert b"sent_at" in z.read("readme.md") and b"1.6" in z.read("readme.md")
         for name in m["files"]:
@@ -241,6 +246,9 @@ def run(cmd, root, fmt):
             invalid_rate = ["--rpm=" + value if arg == "--rpm=100%" else arg for arg in args]
             invalid = subprocess.run([*invalid_rate, "--estimate=1"], env=env, capture_output=True, timeout=10)
             assert invalid.returncode and not REQUESTS, invalid
+    API.expanded = fmt in ("estimate", "jsonl")
+    if API.expanded:
+        args += ["--includeActiveChats=1", "--includeMergedCases=1"]
     API.quota_test = fmt == "csv"
     API.estimate = fmt == "estimate"
     API.retry_at = 0 if fmt == "metadata" else None
@@ -312,6 +320,9 @@ def run(cmd, root, fmt):
         assert (job / "export.log").read_bytes() == journal
         (job / "state.json").write_bytes(state)
         reject_resume(dict(env, OMNIDESK_EMAIL="other@example.invalid"))
+        changed_scope = ["--includeActiveChats=0" if arg == "--includeActiveChats=1" else arg for arg in args]
+        failed = subprocess.run(changed_scope, env=env, capture_output=True, timeout=30)
+        assert failed.returncode and not REQUESTS, failed
         changed = ["--labels=4" if arg == "--labels=3" else arg for arg in args]
         failed = subprocess.run(changed, env=env, capture_output=True, timeout=30)
         assert failed.returncode and not REQUESTS and b"Directory:" not in failed.stdout, failed

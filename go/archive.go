@@ -16,21 +16,23 @@ import (
 
 func (j *job) filters() object {
 	return object{
-		"from":                j.From,
-		"to":                  j.To,
-		"timezone":            "UTC",
-		"channel":             opt(j.Channel),
-		"group":               opt(j.Group),
-		"status":              opt(j.Status),
-		"labels":              split(j.Labels),
-		"include_notes":       j.on("notes"),
-		"metadata_only":       j.on("metadataOnly"),
-		"include_attachments": j.on("attachments"),
-		"include_history":     j.on("history"),
-		"include_html":        j.on("includeHtml"),
-		"include_clients":     j.on("includeClients"),
-		"include_source":      j.on("includeSource"),
-		"custom_fields":       split(j.Custom),
+		"from":                 j.From,
+		"to":                   j.To,
+		"timezone":             "UTC",
+		"channel":              opt(j.Channel),
+		"group":                opt(j.Group),
+		"status":               opt(j.Status),
+		"labels":               split(j.Labels),
+		"include_active_chats": j.on("includeActiveChats"),
+		"include_merged_cases": j.on("includeMergedCases"),
+		"include_notes":        j.on("notes"),
+		"metadata_only":        j.on("metadataOnly"),
+		"include_attachments":  j.on("attachments"),
+		"include_history":      j.on("history"),
+		"include_html":         j.on("includeHtml"),
+		"include_clients":      j.on("includeClients"),
+		"include_source":       j.on("includeSource"),
+		"custom_fields":        split(j.Custom),
 	}
 }
 

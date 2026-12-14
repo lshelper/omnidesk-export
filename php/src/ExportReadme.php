@@ -22,6 +22,8 @@ final class ExportReadme
             '- Канал — ' . ($filters['channel'] ?? 'все') . '. Группа (ID) — ' . ($filters['group'] ?? 'все') . '.',
             '- Статус — ' . ($filters['status'] ?? 'все') . '. Метки (хотя бы одна) — '
                 . ($filters['labels'] ? implode(', ', $filters['labels']) : 'без фильтра') . '.',
+            '- Активные чаты ' . ($filters['include_active_chats'] ? 'включены.' : 'исключены.'),
+            '- Объединённые обращения ' . ($filters['include_merged_cases'] ? 'включены.' : 'исключены.'),
             '- Внутренние заметки ' . ($filters['include_notes'] ? 'включены.' : 'исключены.'),
             "- Обращений — {$stats['tickets']}. Сообщений — {$stats['messages']}, из них от клиентов — "
                 . "{$stats['user_messages']}, от сотрудников — {$stats['staff_messages']}, "

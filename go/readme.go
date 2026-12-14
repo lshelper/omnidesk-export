@@ -15,7 +15,7 @@ func (j *job) readme(stats map[string]int) string {
 	b.WriteString("Источник данных — [Омнидеск (omnidesk.ru)](https://omnidesk.ru/), сервис поддержки и общения с клиентами. [Документация API](https://omnidesk.ru/api/introduction/intro).\n\n")
 	fmt.Fprintf(&b, "Схема 1.6. Период создания с %s по %s включительно (UTC). Переписка может выходить за границы периода. Ограничьте доступ к файлам.\n\n", j.From, j.To)
 	fmt.Fprintf(&b, "Обращений — %d. Сообщений — %d. Заметок — %d. Файлов — %d. Пропущено вложений — %d.\n\n", stats["tickets"], stats["messages"], stats["notes"], stats["attachments"], stats["attachments_skipped"])
-	fmt.Fprintf(&b, "Фильтры и настройки\n\n    %s\n\n## Файлы и связи\n\n", encode(j.filters()))
+	fmt.Fprintf(&b, "Фильтры и настройки. include_active_chats включает активные чаты, include_merged_cases — объединённые обращения.\n\n    %s\n\n## Файлы и связи\n\n", encode(j.filters()))
 	if j.Format == "csv" {
 		b.WriteString("- tickets.csv и messages.csv связаны по case_id. UTF-8, разделитель — запятая, массивы и объекты в JSON. Потенциальные формулы защищены апострофом.\n")
 	} else {
