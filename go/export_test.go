@@ -147,6 +147,17 @@ func TestAttachmentAlias(t *testing.T) {
 	if j.attachmentURL("https://FAQ.invalid:443"+tail) != "https://"+host+tail {
 		t.Fatal("mapped URL lost path or query")
 	}
+	for raw, escaped := range map[string]string{
+		"100% done.txt":     "100%25%20done.txt",
+		"100%25%20done.txt": "100%25%20done.txt",
+		"Ф%2Fb%2B1.pdf":     "%D0%A4%2Fb%2B1.pdf",
+		"Ф%2fb #1":          "%D0%A4%2fb%20%231",
+	} {
+		got := j.attachmentURL("https://faq.invalid/attachment/" + raw + "?sig=a%2Bb")
+		if got != "https://"+host+"/attachment/"+escaped+"?sig=a%2Bb" {
+			t.Fatalf("unexpected mapped path %s", got)
+		}
+	}
 	for _, path := range []string{"/api/users", "/attachment/", "/attachment/../api", "/attachment/%2e%2e%2fapi", "/attachment/%5cfile"} {
 		expectFailure(t, "attachment", func() { j.attachmentURL("https://faq.invalid" + path) })
 	}

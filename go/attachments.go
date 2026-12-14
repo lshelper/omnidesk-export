@@ -107,10 +107,40 @@ func attachmentAliases(raw, account string) map[string]bool {
 	return aliases
 }
 
+// Escape raw filename bytes without decoding existing escapes in a signed path.
+func escapeAttachmentPath(path string) string {
+	const hex = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(path); i++ {
+		c := path[i]
+		if c == '%' && i+2 < len(path) && isHex(path[i+1]) && isHex(path[i+2]) {
+			b.WriteString(path[i : i+3])
+			i += 2
+			continue
+		}
+		if c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' ||
+			strings.IndexByte("-._~!$&'()*+,;=:@/", c) >= 0 {
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteByte('%')
+		b.WriteByte(hex[c>>4])
+		b.WriteByte(hex[c&15])
+	}
+	return b.String()
+}
+
+func isHex(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+}
+
 func (j *job) attachmentURL(raw string) string {
 	path, query, has := strings.Cut(raw, "?")
-	require(!strings.ContainsAny(raw, "\\\r\n\t") && !strings.ContainsAny(query, " #"), "invalid attachment URL")
-	u, e := url.Parse(strings.NewReplacer("#", "%23", " ", "%20").Replace(path))
+	require(!strings.Contains(raw, "\\") && !match("[[:cntrl:]]", raw) && !strings.ContainsAny(query, " #"), "invalid attachment URL")
+	scheme, rest, ok := strings.Cut(path, "://")
+	authority, filename, slash := strings.Cut(rest, "/")
+	require(ok && slash && strings.EqualFold(scheme, "https") && !strings.Contains(authority, "#"), "invalid attachment URL")
+	u, e := url.Parse("https://" + authority + "/" + escapeAttachmentPath(filename))
 	require(e == nil && u.Scheme == "https" && u.User == nil && u.Path != "", "invalid attachment URL")
 	if j.attachmentAliases[strings.TrimSuffix(strings.ToLower(u.Host), ":443")] {
 		// Only the account may receive credentials. Never forward arbitrary API paths.
