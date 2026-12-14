@@ -45,6 +45,7 @@ class API(BaseHTTPRequestHandler):
     case_total = None
     case_override = {}
     message_override = {}
+    attachment_override = {}
     invalid_text = None
     message_case = 11
     block_zip = None
@@ -106,6 +107,7 @@ class API(BaseHTTPRequestHandler):
                 dict(file_id=i, file_name=name, file_size=len(DATA[i]) if i != 3 else 2,
                      mime_type="text/plain", url=f"https://{HOST if i == 1 else FILE_HOST}/files/{i}/a b#1?sig=private")
                 for i, name in enumerate(["note.txt", "run.exe", "wrong.txt"], 1)]
+            items[0].update(API.attachment_override)
             user = dict(case_id="10", message_id=1, note=False, user_id=6, created_at=DATE, attachments=items,
                         content_html="<p>Hi &amp; welcome</p><script>hidden</script><div>Line 2</div>"
                                      "<blockquote>First</blockquote><blockquote>Second</blockquote>"
@@ -246,16 +248,23 @@ def check_invalid_fields(args, env, root):
         (API.message_override, "content_html", ["private-value"]),
         (API.message_override, "created_at", "private-value"),
         (API.message_override, "sent_at", "private-value"),
+        (API.attachment_override, "mime_type", {"extra": "private-value"}),
     ]:
         output = root / field
         output.mkdir(mode=0o700)
+        options = [*args, "--customFields=cf_1", "--includeSource=1", "--dictionaries=0"]
+        if field == "mime_type":
+            options.append("--attachments=1")
         target[field] = value
         try:
-            failed = subprocess.run([*args, "--customFields=cf_1", "--includeSource=1", "--dictionaries=0"],
+            failed = subprocess.run(options,
                                     env=dict(env, OMNIDESK_OUTPUT=str(output)), capture_output=True, timeout=10)
         finally:
             target.clear()
-        assert failed.returncode and field.encode() in failed.stderr, failed
+        expected = b"attachment" if field == "mime_type" else field.encode()
+        assert failed.returncode and expected in failed.stderr, failed
+        if field == "mime_type":
+            assert not any(path.startswith("/files/") for path in REQUESTS)
         job, = output.glob("????????????????")
         assert not (job / "export.zip").exists() and not (job / "manifest.json").exists()
         log = (job / "export.log").read_bytes()

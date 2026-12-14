@@ -120,6 +120,8 @@ func (j *job) download(caseID, messageID string, raw any) []object {
 		require(size <= 077777777777, "attachment exceeds ustar size")
 		name, ok := item["file_name"].(string)
 		require(ok, "missing attachment name")
+		_, validMIME := item["mime_type"].(string)
+		require(item["mime_type"] == nil || validMIME, "invalid attachment mime_type")
 		j.stage = "attachment case=" + caseID + " message=" + messageID + " file=" + str(n)
 		j.space(size + 2048)
 		target := j.attachmentURL(str(item["url"]))
