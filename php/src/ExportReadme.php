@@ -12,6 +12,8 @@ final class ExportReadme
         $lines = [
             '# Обращения Omnidesk',
             '',
+            'Источник данных — [Омнидеск (omnidesk.ru)](https://omnidesk.ru/), сервис поддержки и общения с клиентами. [Документация API](https://omnidesk.ru/api/introduction/intro).',
+            '',
             'Выгрузка сформирована ' . $manifest['exported_at'] . '. Версия схемы ' . $manifest['schema_version'] . '.',
             '',
             '## Выборка',

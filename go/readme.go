@@ -11,7 +11,9 @@ var fieldsDoc string
 
 func (j *job) readme(stats map[string]int) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Обращения Omnidesk\n\nСхема 1.4. Период создания с %s по %s включительно (UTC). Переписка может выходить за границы периода. Ограничьте доступ к файлам.\n\n", j.From, j.To)
+	b.WriteString("# Обращения Omnidesk\n\n")
+	b.WriteString("Источник данных — [Омнидеск (omnidesk.ru)](https://omnidesk.ru/), сервис поддержки и общения с клиентами. [Документация API](https://omnidesk.ru/api/introduction/intro).\n\n")
+	fmt.Fprintf(&b, "Схема 1.4. Период создания с %s по %s включительно (UTC). Переписка может выходить за границы периода. Ограничьте доступ к файлам.\n\n", j.From, j.To)
 	fmt.Fprintf(&b, "Обращений — %d. Сообщений — %d. Заметок — %d. Файлов — %d. Пропущено вложений — %d.\n\n", stats["tickets"], stats["messages"], stats["notes"], stats["attachments"], stats["attachments_skipped"])
 	fmt.Fprintf(&b, "Фильтры и настройки\n\n    %s\n\n## Файлы и связи\n\n", encode(j.filters()))
 	if j.Format == "csv" {
