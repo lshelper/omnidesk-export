@@ -66,7 +66,7 @@ class API(BaseHTTPRequestHandler):
                 assert q["status"] == ["closed"] and q["labels[]"] == ["3"]
             items = [
                 dict(file_id=i, file_name=name, file_size=len(DATA[i]) if i != 3 else 2,
-                     mime_type="text/plain", url=f"https://{HOST}/files/{i}/a b#1?sig=private")
+                     mime_type="text/plain", url=f"https://{FILE_HOST}/files/{i}/a b#1?sig=private")
                 for i, name in enumerate(["note.txt", "run.exe", "wrong.txt"], 1)]
             user = dict(message_id=1, note=False, user_id=6, created_at=DATE, attachments=items,
                         content_html="<p>Hi &amp; welcome</p><script>hidden</script><div>Line 2</div>")
@@ -100,7 +100,12 @@ class API(BaseHTTPRequestHandler):
             data = json.dumps(routes[path[5:]]).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("rate_limit_per_minute", "1500")
+        if self.server is files:
+            # These headers must not slow down or pause the Omni account.
+            self.send_header("rate_limit_per_minute", "1")
+            self.send_header("api_calls_left", "0")
+        else:
+            self.send_header("rate_limit_per_minute", "1500")
         self.end_headers()
         self.wfile.write(data)
 
@@ -161,7 +166,7 @@ def run(cmd, root, fmt):
     REQUESTS.clear()
     root.mkdir(mode=0o700)
     env = dict(os.environ, OMNIDESK_OUTPUT=str(root), OMNIDESK_HOST=HOST, OMNIDESK_API_KEY="test-only",
-               OMNIDESK_EMAIL="agent@example.invalid", OMNIDESK_ATTACHMENT_HOSTS="", SSL_CERT_FILE=str(CERT),
+               OMNIDESK_EMAIL="agent@example.invalid", OMNIDESK_ATTACHMENT_HOSTS=FILE_HOST, SSL_CERT_FILE=str(CERT),
                NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
     args = [*cmd, "--from=2025-01-01", "--to=2025-01-01", "--status=closed", "--labels=3",
             "--rpm=100%", "--minFreeGb=1"]
@@ -319,6 +324,10 @@ with tempfile.TemporaryDirectory() as tmp:
     HOST = "127.0.0.1:" + str(server.server_port)
     server.socket = tls.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    files = ThreadingHTTPServer(("127.0.0.1", 0), API)
+    FILE_HOST = "127.0.0.1:" + str(files.server_port)
+    files.socket = tls.wrap_socket(files.socket, server_side=True)
+    threading.Thread(target=files.serve_forever, daemon=True).start()
     go_binary = os.getenv("OMNIDESK_TEST_GO_BIN")
     if not go_binary:
         go_binary = work / "export"
@@ -328,4 +337,5 @@ with tempfile.TemporaryDirectory() as tmp:
         go = run([go_binary], work / ("go-" + mode), mode)
         assert php == go, (php, go)
         print(mode, "OK")
+    files.shutdown()
     server.shutdown()

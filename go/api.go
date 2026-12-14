@@ -30,6 +30,18 @@ func (j *job) reserveUntil(t time.Time) {
 	atomic(j.rateFile, []byte(strconv.FormatFloat(float64(t.UnixNano())/1e9, 'f', 6, 64)))
 }
 
+func retryAfter(r *http.Response) int {
+	s := r.Header.Get("Retry-After")
+	if s == "" {
+		s = r.Header.Get("retry_after")
+	}
+	wait, _ := strconv.Atoi(s)
+	if t, e := http.ParseTime(s); e == nil {
+		wait = int(math.Ceil(time.Until(t).Seconds()))
+	}
+	return wait
+}
+
 func (j *job) limits(r *http.Response, start time.Time) {
 	n, _ := strconv.Atoi(r.Header.Get("rate_limit_per_minute"))
 	if n > 0 {
@@ -51,14 +63,7 @@ func (j *job) limits(r *http.Response, start time.Time) {
 	if j.percent == 0 && j.limit > 0 {
 		next = later(next, time.Now().Add(time.Minute/time.Duration(j.limit)))
 	}
-	s := r.Header.Get("Retry-After")
-	if s == "" {
-		s = r.Header.Get("retry_after")
-	}
-	wait, _ := strconv.Atoi(s)
-	if t, e := http.ParseTime(s); e == nil {
-		wait = int(math.Ceil(time.Until(t).Seconds()))
-	}
+	wait := retryAfter(r)
 	left, e := strconv.Atoi(r.Header.Get("api_calls_left"))
 	if r.StatusCode == 429 || (e == nil && left <= max(1, (j.limit+4)/5)) {
 		if wait <= 0 {
@@ -115,7 +120,11 @@ func (j *job) get(target string, attachment bool, consume func(io.Reader) error)
 			req.SetBasicAuth(j.email, j.key)
 		}
 		start := time.Now()
-		j.reserveUntil(start.Add(j.pace))
+		pace := j.pace
+		if j.limit > 0 {
+			pace = max(pace, time.Minute/time.Duration(j.limit))
+		}
+		j.reserveUntil(start.Add(pace))
 		if j.requests == 0 {
 			j.firstRequest = start
 		}
@@ -127,7 +136,9 @@ func (j *job) get(target string, attachment bool, consume func(io.Reader) error)
 			status = r.StatusCode
 			func() {
 				defer r.Body.Close()
-				j.limits(r, start)
+				if !attachment {
+					j.limits(r, start)
+				}
 				if status == 200 {
 					e = consume(r.Body)
 				}
@@ -146,7 +157,20 @@ func (j *job) get(target string, attachment bool, consume func(io.Reader) error)
 			panic(failure{fmt.Sprintf("HTTP %d", status), status})
 		}
 		j.event("WARN", "HTTP_RETRY", " status=", status, " attempt=", attempt)
-		j.reserveUntil(later(j.next, time.Now().Add(time.Second<<(attempt-1))))
+		backoff := time.Second << (attempt - 1)
+		if attachment {
+			// A file server's retry delay applies only to this download.
+			if r != nil {
+				wait := retryAfter(r)
+				if status == 429 && wait <= 0 {
+					wait = 60
+				}
+				backoff = max(backoff, time.Duration(wait)*time.Second)
+			}
+			time.Sleep(backoff)
+		} else {
+			j.reserveUntil(later(j.next, time.Now().Add(backoff)))
+		}
 	}
 }
 

@@ -246,10 +246,11 @@ final class ExportClient
             }
             $this->waitingForReset = false;
             $started = microtime(true);
-            $this->nextRequest = $started + $this->interval;
+            $this->nextRequest = $started + 60 / $this->rate();
             // Reserve the interval even if the process stops during the request.
             $this->saveRateState();
             $status = 0;
+            $fileWait = 0;
             try {
                 if ($this->requests === 0) {
                     $this->firstRequest = $started;
@@ -266,8 +267,15 @@ final class ExportClient
                     'allow_redirects' => false,
                 ]);
                 $status = $response->getStatusCode();
-                $this->applyLimits($response, $status, $started);
-                $this->saveRateState();
+                if ($attachmentSize === null) {
+                    $this->applyLimits($response, $status, $started);
+                    $this->saveRateState();
+                } elseif ($status >= 400) {
+                    $fileWait = $this->retryAfter($response);
+                    if ($status === 429 && $fileWait <= 0) {
+                        $fileWait = 60;
+                    }
+                }
                 if ($status === 200) {
                     if ($this->log && $attempt > 0) {
                         $this->log->recovered(['resource' => $key ?? 'attachment', 'attempts' => $attempt + 1]);
@@ -293,8 +301,12 @@ final class ExportClient
             } catch (TransferException $e) {
                 // Transport errors may contain credentials or response data. Do not print them.
             }
-            $this->nextRequest = max($this->nextRequest, microtime(true) + 2 ** $attempt + random_int(0, 1000) / 1000);
-            $this->saveRateState();
+            $backoff = max($fileWait, 2 ** $attempt + random_int(0, 1000) / 1000);
+            $this->nextRequest = max($this->nextRequest, microtime(true) + $backoff);
+            // Keep file server delays local to this download.
+            if ($attachmentSize === null) {
+                $this->saveRateState();
+            }
             if ($this->log && $attempt < 3) {
                 $this->log->retry([
                     'resource' => $key ?? 'attachment',
@@ -307,6 +319,12 @@ final class ExportClient
 
         $reason = $status ? "Omnidesk HTTP $status" : 'Omnidesk connection failed';
         throw new RuntimeException(sprintf('%s %s attempts=%d', $reason, $context, min(4, $attempt + 1)), $status);
+    }
+
+    private function retryAfter(ResponseInterface $response): int
+    {
+        $retry = $response->getHeaderLine('Retry-After') ?: $response->getHeaderLine('retry_after');
+        return is_numeric($retry) ? (int)$retry : (int)strtotime($retry) - time();
     }
 
     private function applyLimits(ResponseInterface $response, int $status, float $started): void
@@ -324,7 +342,7 @@ final class ExportClient
             if ($limit !== null) {
                 $share = $limit * $this->percent / 100;
                 $this->interval = 60 / ($share < 1 ? $share : floor($share));
-                $this->nextRequest = $started + $this->interval;
+                $this->nextRequest = $started + 60 / $this->rate();
             }
         }
         if ($this->log && $previousLimit !== $limit) {
@@ -332,8 +350,7 @@ final class ExportClient
         }
         $left = $response->getHeaderLine('api_calls_left');
         $this->left = ctype_digit($left) ? (int)$left : null;
-        $retry = $response->getHeaderLine('Retry-After') ?: $response->getHeaderLine('retry_after');
-        $wait = is_numeric($retry) ? (int)$retry : (int)strtotime($retry) - time();
+        $wait = $this->retryAfter($response);
         if ($this->percent === null && $limit > 0) {
             $this->nextRequest = max($this->nextRequest, microtime(true) + 60 / $limit);
         }
