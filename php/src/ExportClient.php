@@ -262,10 +262,7 @@ final class ExportClient
                 if ($this->log) {
                     $this->log->request($key ?? 'attachment', $attempt > 0);
                 }
-                $response = $this->http->request('GET', $path, $options + [
-                    'http_errors' => false,
-                    'allow_redirects' => false,
-                ]);
+                $response = $this->send($path, $options);
                 $status = $response->getStatusCode();
                 if ($attachmentSize === null) {
                     $this->applyLimits($response, $status, $started);
@@ -321,6 +318,29 @@ final class ExportClient
         throw new RuntimeException(sprintf('%s %s attempts=%d', $reason, $context, min(4, $attempt + 1)), $status);
     }
 
+    private function send(string $path, array $options): ResponseInterface
+    {
+        $errorResponse = null;
+        try {
+            return $this->http->request('GET', $path, $options + [
+                'http_errors' => false,
+                'allow_redirects' => false,
+                'on_headers' => static function (ResponseInterface $response) use (&$errorResponse): void {
+                    if ($response->getStatusCode() >= 400) {
+                        $errorResponse = $response;
+                    }
+                },
+            ]);
+        } catch (TransferException $error) {
+            // Keep the status and retry headers if the error body was interrupted.
+            // A partial success response must never be treated as a completed download.
+            if ($errorResponse === null) {
+                throw $error;
+            }
+            return $errorResponse;
+        }
+    }
+
     private function retryAfter(ResponseInterface $response): int
     {
         $retry = $response->getHeaderLine('Retry-After') ?: $response->getHeaderLine('retry_after');
@@ -358,7 +378,7 @@ final class ExportClient
             $this->waitingForReset = true;
             $this->nextRequest = max($this->nextRequest, microtime(true) + ($wait > 0 ? $wait : 60) + 1);
         }
-        if ($status >= 400 && $response->hasHeader('Retry-After')) {
+        if ($status >= 400 && $wait > 0) {
             $this->nextRequest = max($this->nextRequest, microtime(true) + $wait);
         }
         if ($this->log && $this->waitingForReset) {

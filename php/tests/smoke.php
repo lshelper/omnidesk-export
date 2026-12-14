@@ -1461,6 +1461,8 @@ try {
     }
 
     foreach ([
+        'retry-standard' => new Response(503, ['Retry-After' => '90', 'rate_limit_per_minute' => '260']),
+        'retry-underscore' => new Response(503, ['retry_after' => '90', 'rate_limit_per_minute' => '260']),
         'retry' => new Response(429, ['Retry-After' => '45']),
         'reserve' => exportPage(1, [$first])->withHeader('rate_limit_per_minute', '260')
             ->withHeader('api_calls_left', '5')->withHeader('retry_after', '45'),

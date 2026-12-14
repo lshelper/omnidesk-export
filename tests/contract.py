@@ -12,6 +12,7 @@ import subprocess
 import tarfile
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 from zipfile import ZipFile
@@ -59,6 +60,16 @@ class API(BaseHTTPRequestHandler):
             API.fail_once = False
             self.send_error(401)
             return
+        if path == "/api/cases/10/messages.json" and API.retry_at is not None:
+            if API.retry_at == 0:
+                API.retry_at = time.monotonic() + 3
+                self.send_response(503)
+                self.send_header("retry_after", "3")
+                self.end_headers()
+                return
+            if time.monotonic() < API.retry_at - 0.05:
+                ERRORS.append("early retry after 503")
+            API.retry_at = None
         if path == "/api/cases/11/messages.json" and API.timeout_once:
             API.timeout_once = False
             self.send_error(408)
@@ -184,6 +195,7 @@ def run(cmd, root, fmt):
             invalid = subprocess.run([*base, flag, "--estimate=1"], env=env, capture_output=True, timeout=10)
             assert invalid.returncode and not REQUESTS, invalid
     API.estimate = fmt == "estimate"
+    API.retry_at = 0 if fmt == "metadata" else None
     API.timeout_once = fmt == "metadata"
     if fmt == "metadata":
         args += ["--metadataOnly=1", "--dictionaries=0"]
@@ -308,7 +320,8 @@ def run(cmd, root, fmt):
     assert sum(int(stats[k]) for k in categories) == int(stats["total"]) == len(REQUESTS), (stats, REQUESTS)
     assert not (folder / "active-case").exists()
     if fmt == "metadata":
-        assert stats["retries"] == "1" and REQUESTS.count("/api/cases/11/messages.json") == 2, stats
+        assert stats["retries"] == "2" and REQUESTS.count("/api/cases/11/messages.json") == 2, stats
+        assert API.retry_at is None and REQUESTS.count("/api/cases/10/messages.json") == 2
     if fmt == "jsonl":
         assert stats["replayed_cases"] == "1" and stats["profile_hits"] == "0", stats
     if fmt == "csv":
