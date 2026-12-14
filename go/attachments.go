@@ -106,6 +106,7 @@ func (j *job) attachmentURL(raw string) string {
 }
 
 func (j *job) download(caseID, messageID string, raw any) []object {
+	previousStage := j.stage
 	out := []object{}
 	seen := map[int]bool{}
 	if raw == nil {
@@ -116,18 +117,20 @@ func (j *job) download(caseID, messageID string, raw any) []object {
 		n := id(item["file_id"])
 		require(!seen[n], "duplicate attachment")
 		seen[n] = true
+		j.stage = "attachment case=" + caseID + " message=" + messageID + " file=" + str(n)
 		size := int64(integer(item["file_size"]))
 		require(size <= 077777777777, "attachment exceeds ustar size")
 		name, ok := item["file_name"].(string)
 		require(ok, "missing attachment name")
 		_, validMIME := item["mime_type"].(string)
 		require(item["mime_type"] == nil || validMIME, "invalid attachment mime_type")
-		j.stage = "attachment case=" + caseID + " message=" + messageID + " file=" + str(n)
 		j.space(size + 2048)
 		target := j.attachmentURL(str(item["url"]))
 		meta := object{"file_id": n, "file_name": name, "mime_type": item["mime_type"], "file_size": size, "path": nil}
 		base := caseID + "/" + messageID + "/" + str(n)
 		j.storeBlob(target, base, size, meta)
+		// Preserve the file context on failure, but never carry it to the next item.
+		j.stage = previousStage
 		out = append(out, meta)
 	}
 	return out

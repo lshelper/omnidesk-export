@@ -253,7 +253,7 @@ def check_invalid_fields(args, env, root):
         output = root / field
         output.mkdir(mode=0o700)
         options = [*args, "--customFields=cf_1", "--includeSource=1", "--dictionaries=0"]
-        if field == "mime_type":
+        if field in ("mime_type", "created_at", "sent_at"):
             options.append("--attachments=1")
         target[field] = value
         try:
@@ -270,7 +270,10 @@ def check_invalid_fields(args, env, root):
         log = (job / "export.log").read_bytes()
         assert b"private-value" not in failed.stderr + log
         if field in ("created_at", "sent_at"):
-            for data in (failed.stderr, log):
+            assert any(path.startswith("/files/") for path in REQUESTS)
+            error, = [line for line in log.splitlines() if b"EXPORT_FAILED" in line]
+            assert b"stage=messages" in error and b"file=" not in error, error
+            for data in (failed.stderr, error):
                 assert b"case=10" in data and b"message=2" in data and field.encode() in data, data
         REQUESTS.clear()
 
