@@ -1,0 +1,149 @@
+package main
+
+import (
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/gabriel-vasile/mimetype"
+)
+
+var extensions = map[string]string{
+	"image/jpeg":      "jpg jpeg jpe jfif",
+	"image/png":       "png",
+	"image/gif":       "gif",
+	"image/webp":      "webp",
+	"image/bmp":       "bmp",
+	"image/tiff":      "tif tiff",
+	"image/heic":      "heic",
+	"image/heif":      "heif",
+	"image/avif":      "avif",
+	"application/pdf": "pdf",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document":   "docx",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         "xlsx",
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+	"text/plain":                  "txt",
+	"text/csv":                    "csv",
+	"audio/mpeg":                  "mp3",
+	"audio/ogg":                   "ogg oga opus",
+	"audio/wav":                   "wav",
+	"audio/mp4":                   "m4a",
+	"video/mp4":                   "mp4 m4v",
+	"video/quicktime":             "mov",
+	"video/webm":                  "webm",
+	"application/zip":             "zip",
+	"application/x-7z-compressed": "7z",
+	"application/vnd.rar":         "rar",
+	"application/gzip":            "gz",
+}
+
+func suffix(name, mime string, prefix []byte) string {
+	ext := filepath.Ext(name)
+	if ext != "" && !match("^[.][A-Za-z0-9]{1,16}$", ext) {
+		return ".blocked"
+	}
+	blocked := ext + ".blocked"
+	if len(prefix) == 0 {
+		return blocked
+	}
+	detected := strings.Split(mimetype.Detect(prefix).String(), ";")[0]
+	declared := strings.ToLower(strings.TrimSpace(strings.Split(mime, ";")[0]))
+	if detected == "text/plain" {
+		if !utf8.Valid(prefix) || strings.ContainsAny(string(prefix), "\x00") {
+			return blocked
+		}
+		if declared == "text/csv" {
+			detected = declared
+		}
+	}
+	formats := extensions[detected]
+	if formats == "" || (declared != "" && declared != "application/octet-stream" && declared != detected) {
+		return blocked
+	}
+	if ext == "" {
+		return "." + strings.Fields(formats)[0]
+	}
+	if strings.EqualFold(ext, ".tmp") && strings.HasPrefix(detected, "image/") {
+		return ext
+	}
+	for _, candidate := range strings.Fields(formats) {
+		if strings.EqualFold(ext, "."+candidate) {
+			return ext
+		}
+	}
+	return blocked
+}
+
+func (j *job) attachmentURL(raw string) string {
+	path, query, has := strings.Cut(raw, "?")
+	require(!strings.ContainsAny(raw, "\\\r\n\t") && !strings.ContainsAny(query, " #"), "invalid attachment URL")
+	u, e := url.Parse(strings.NewReplacer("#", "%23", " ", "%20").Replace(path))
+	require(e == nil && u.Scheme == "https" && u.User == nil && j.hosts[strings.ToLower(u.Host)] && u.Path != "", "unexpected attachment host")
+	if has {
+		u.RawQuery = query
+	}
+	return u.String()
+}
+
+func (j *job) download(caseID, messageID string, raw any) []object {
+	out := []object{}
+	seen := map[int]bool{}
+	if raw == nil {
+		return out
+	}
+	for _, value := range list(raw) {
+		item := obj(value)
+		n := id(item["file_id"])
+		require(!seen[n], "duplicate attachment")
+		seen[n] = true
+		size := int64(integer(item["file_size"]))
+		require(size <= 077777777777, "attachment exceeds ustar size")
+		name, ok := item["file_name"].(string)
+		require(ok, "missing attachment name")
+		j.stage = "attachment case=" + caseID + " message=" + messageID + " file=" + str(n)
+		j.space(size + 2048)
+		target := j.attachmentURL(str(item["url"]))
+		meta := object{"file_id": n, "file_name": name, "mime_type": item["mime_type"], "file_size": size, "path": nil}
+		base := caseID + "/" + messageID + "/" + str(n)
+		j.storeBlob(target, base, size, meta)
+		out = append(out, meta)
+	}
+	return out
+}
+
+func (j *job) storeBlob(target, base string, size int64, meta object) {
+	f, e := os.CreateTemp(j.dir, ".download-*")
+	check(e)
+	defer f.Close()
+	defer os.Remove(f.Name())
+	var actual int64
+	j.get(target, true, func(r io.Reader) error {
+		check(f.Truncate(0))
+		_, e := f.Seek(0, 0)
+		check(e)
+		n, e := io.Copy(f, io.LimitReader(r, size))
+		if e != nil {
+			return e
+		}
+		extra, e := io.Copy(io.Discard, r)
+		actual = n + extra
+		return e
+	})
+	if actual != size {
+		meta["actual_size"] = actual
+		meta["error"] = "size_mismatch"
+		j.event("WARN", "ATTACHMENT_SKIPPED", " ", j.stage, " reason=size_mismatch expected=", size, " actual=", actual)
+		return
+	}
+	prefix := make([]byte, min(size, 65536))
+	_, e = f.ReadAt(prefix, 0)
+	check(e)
+	check(f.Close())
+	path := base + suffix(str(meta["file_name"]), str(meta["mime_type"]), prefix)
+	meta["path"] = path
+	meta["_sha256"] = digest(f.Name())
+	check(os.Rename(f.Name(), j.path("blob-"+hash([]byte(path)))))
+}

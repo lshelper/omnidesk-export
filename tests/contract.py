@@ -1,0 +1,197 @@
+"""Run both real CLIs against a loopback-only synthetic TLS API."""
+import base64
+import csv
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import ssl
+import subprocess
+import tarfile
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit, parse_qs
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+DATE = "Wed, 01 Jan 2025 00:00:00 +0000"
+AUTH = "Basic " + base64.b64encode(b"agent@example.invalid:test-only").decode()
+CASE = dict(case_id=10, case_number="010", created_at=DATE, group_id=4, status="closed",
+            labels=[3], channel="email", priority="normal", subject="=Subject", staff_id=7,
+            user_id=6, language_id=1, rating="high", rated_staff_id=7, rating_comment="Спасибо",
+            first_response_speed=2, custom_fields={"cf_1": "ok", "cf_2": "omit-me"},
+            channel_source="test", deleted=False, spam=0)
+DATA = {1: b"hello world", 2: b"MZtest", 3: b"wrong-size"}
+REQUESTS = []
+ERRORS = []
+
+
+def page(kind, *rows):
+    return {"total_count": len(rows), **{str(i): {kind: v} for i, v in enumerate(rows)}}
+
+
+class API(BaseHTTPRequestHandler):
+    fail_once = False
+    history_attempt = 0
+
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        path = urlsplit(self.path).path
+        q = parse_qs(urlsplit(self.path).query)
+        REQUESTS.append(path)
+        if self.headers.get("Authorization") != (AUTH if path.startswith("/api/") else None):
+            ERRORS.append(path)
+            self.send_error(401)
+            return
+        if path == "/api/cases/11/messages.json" and API.fail_once:
+            API.fail_once = False
+            self.send_error(401)
+            return
+        if path.startswith("/files/"):
+            assert self.path.endswith("a%20b%231?sig=private")
+            data = DATA[int(path.split("/")[2])]
+        else:
+            assert path.startswith("/api/")
+            if path == "/api/cases.json":
+                assert q["status"] == ["closed"] and q["labels[]"] == ["3"]
+            items = [
+                dict(file_id=i, file_name=name, file_size=len(DATA[i]) if i != 3 else 2,
+                     mime_type="text/plain", url=f"https://{HOST}/files/{i}/a b#1?sig=private")
+                for i, name in enumerate(["note.txt", "run.exe", "wrong.txt"], 1)]
+            user = dict(message_id=1, note=False, user_id=6, created_at=DATE, attachments=items,
+                        content_html="<p>Hi &amp; welcome</p><script>hidden</script><div>Line 2</div>")
+            staff = dict(message_id=2, note=False, staff_id=8, content="Reply",
+                         created_at=DATE.replace("00:00:00", "00:02:00"))
+            note = dict(message_id=3, note=True, staff_id=8, content="internal")
+            event = dict(event="status", value="closed", old_value="open", done_by="staff_7", created_at=DATE)
+            routes = {
+                "cases.json": page("case", CASE, dict(CASE, case_id=11, case_number="011")),
+                "groups.json": page("group", dict(group_id=4, group_title="Support")),
+                "staff.json": page("staff", dict(staff_id=7, staff_full_name="Agent"),
+                                   dict(staff_id=8, staff_full_name="omit-me@example.invalid")),
+                "labels.json": page("label", dict(label_id=3, label_title="Label")),
+                "languages.json": page("language", dict(language_id=1, title="English")),
+                "cases/10/messages.json": page("message", user, staff, note),
+                "cases/11/messages.json": page("message", dict(message_id=4, note=0, sent_via_rule=True)),
+                "cases/10/changelog.json": {"total_count": 1, "changelog": [event]},
+                "cases/11/changelog.json": {"total_count": 0, "changelog": []},
+                "users/6.json": {"user": dict(user_id=6, user_email="omit-me", user_full_name="User")},
+            }
+            if path == "/api/cases/10/changelog.json":
+                event["value"] = {"x": 1, "list": [3, 4]}
+                if q["page"] == ["2"]:
+                    API.history_attempt += 1
+                    if API.history_attempt == 1:
+                        event["value"] = {"list": [3, 4], "x": 1}
+                    else:
+                        event["value"] = "closed"
+                routes["cases/10/changelog.json"] = {"total_count": 2, "changelog": [event]}
+            data = json.dumps(routes[path[5:]]).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("rate_limit_per_minute", "1500")
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def inspect(folder, fmt):
+    with ZipFile(folder / "export.zip") as z:
+        assert not z.testzip()
+        m = json.loads(z.read("manifest.json"))
+        assert set(z.namelist()) == set(m["files"]) | {"manifest.json"}
+        assert m["schema_version"] == "1.4"
+        for name in m["files"]:
+            data = z.read(name)
+            assert hashlib.sha256(data).hexdigest() == m["sha256"][name]
+            assert all(x not in data for x in (b"sig=private", b"omit-me", b"test-only"))
+        assert b"PACKAGE_START" in z.read("export.snapshot.log")
+        assert f"PACKAGE_READY files={len(z.namelist())} " in (folder / "export.log").read_text()
+        assert "2025-01-01" in z.read("readme.md").decode()
+        if fmt == "metadata":
+            assert "dictionaries.json" not in z.namelist()
+            assert b"Subject" not in z.read("tickets.jsonl")
+            return [json.loads(v) for v in z.read("tickets.jsonl").splitlines()]
+        assert API.history_attempt == 2 and b"HISTORY_RETRY" in z.read("export.snapshot.log")
+        assert m["statistics"]["attachments_skipped"] == 1
+        with tarfile.open(fileobj=io.BytesIO(z.read("attachments.tar"))) as tar:
+            assert tar.getnames() == ["10/1/1.txt", "10/1/2.exe.blocked"]
+            assert tar.extractfile("10/1/1.txt").read() == DATA[1]
+        if fmt == "jsonl":
+            rows = [json.loads(v) for v in z.read("tickets.jsonl").splitlines()]
+            assert rows[0]["first_staff_reply_seconds"] == 120
+            assert rows[0]["messages"][0]["content"] == "Hi & welcome\nLine 2"
+        else:
+            rows = []
+            for name in ("tickets.csv", "messages.csv"):
+                reader = csv.DictReader(io.StringIO(z.read(name).decode()))
+                rows.append(reader.fieldnames)
+                for row in reader:
+                    for key in ("attachments", "history", "client", "custom_fields", "labels", "label_names"):
+                        if row.get(key):
+                            row[key] = json.loads(row[key])
+                    rows.append(row)
+            assert rows[1]["subject"] == "'=Subject"
+        for key in ("sha256", "exported_at"):
+            del m[key]
+        return m, rows, json.loads(z.read("dictionaries.json"))
+
+
+def run(cmd, root, fmt):
+    API.history_attempt = 0
+    root.mkdir(mode=0o700)
+    env = dict(os.environ, OMNIDESK_OUTPUT=str(root), OMNIDESK_HOST=HOST, OMNIDESK_API_KEY="test-only",
+               OMNIDESK_EMAIL="agent@example.invalid", OMNIDESK_ATTACHMENT_HOSTS="", SSL_CERT_FILE=str(CERT),
+               NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+    args = [*cmd, "--from=2025-01-01", "--to=2025-01-01", "--status=closed", "--labels=3",
+            "--rpm=100%", "--minFreeGb=1"]
+    if fmt == "metadata":
+        args += ["--metadataOnly=1", "--dictionaries=0"]
+    elif fmt != "estimate":
+        args += ["--format=" + fmt, "--attachments=1", "--notes=1", "--history=1", "--includeSource=1",
+                 "--includeHtml=1", "--includeClients=1", "--customFields=cf_1", "--resolveNames=1"]
+    else:
+        args += ["--estimate=1"]
+    if fmt == "jsonl":
+        API.fail_once = True
+        result = subprocess.run(args, env=env, capture_output=True, timeout=30)
+        assert result.returncode and not API.fail_once, result
+        job, = root.glob("????????????????")
+        assert not (job / "export.zip").exists()
+        args += ["--resume=" + job.name]
+        REQUESTS.clear()
+    result = subprocess.run(args, env=env, capture_output=True, timeout=30)
+    assert result.returncode == 0 and not result.stderr, result
+    assert not ERRORS, ERRORS
+    if fmt == "estimate":
+        assert b"messages 3 " in result.stdout and not list(root.glob("????????????????")), result
+        return
+    if fmt == "jsonl":
+        assert "/api/cases/10/messages.json" not in REQUESTS
+    folder, = root.glob("????????????????")
+    return inspect(folder, fmt)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    work = Path(tmp)
+    CERT = work / "cert.pem"
+    key = work / "key.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                    "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+                    "-keyout", key, "-out", CERT], check=True, stderr=subprocess.DEVNULL)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(CERT, key)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), API)
+    HOST = "127.0.0.1:" + str(server.server_port)
+    server.socket = tls.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    subprocess.run(["go", "build", "-o", work / "export", "."], cwd=ROOT / "go", check=True)
+    for mode in ("estimate", "metadata", "jsonl", "csv"):
+        php = run(["php", ROOT / "php/export.php"], work / ("php-" + mode), mode)
+        go = run([work / "export"], work / ("go-" + mode), mode)
+        assert php == go, (php, go)
+        print(mode, "OK")
+    server.shutdown()

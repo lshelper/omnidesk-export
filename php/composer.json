@@ -1,0 +1,17 @@
+{
+    "name": "lshelper/omnidesk-export",
+    "description": "Standalone Omnidesk archive exporter",
+    "type": "project",
+    "require": {
+        "php": "^8.2",
+        "ext-curl": "*",
+        "ext-zip": "*",
+        "ext-fileinfo": "*",
+        "ext-mbstring": "*",
+        "guzzlehttp/guzzle": "^7.9",
+        "ext-dom": "*"
+    },
+    "autoload": {"psr-4": {"Omnidesk\\Export\\": "src/"}},
+    "scripts": {"test": "php tests/smoke.php"},
+    "config": {"platform": {"php": "8.2.0"}}
+}

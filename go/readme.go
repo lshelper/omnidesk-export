@@ -1,0 +1,53 @@
+package main
+
+import (
+	_ "embed"
+	"fmt"
+	"strings"
+)
+
+//go:embed fields.md
+var fieldsDoc string
+
+func (j *job) readme(stats map[string]int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Обращения Omnidesk\n\nСхема 1.4. Период создания с %s по %s включительно (UTC). Переписка может выходить за границы периода. Ограничьте доступ к файлам.\n\n", j.From, j.To)
+	fmt.Fprintf(&b, "Обращений — %d. Сообщений — %d. Заметок — %d. Файлов — %d. Пропущено вложений — %d.\n\n", stats["tickets"], stats["messages"], stats["notes"], stats["attachments"], stats["attachments_skipped"])
+	fmt.Fprintf(&b, "Фильтры и настройки\n\n    %s\n\n## Файлы и связи\n\n", encode(j.filters()))
+	if j.Format == "csv" {
+		b.WriteString("- tickets.csv и messages.csv связаны по case_id. UTF-8, разделитель — запятая, массивы и объекты в JSON. Потенциальные формулы защищены апострофом.\n")
+	} else {
+		b.WriteString("- tickets.jsonl содержит по одному обращению на строку. Сообщения находятся в массиве messages.\n")
+	}
+	if j.on("dictionaries") {
+		b.WriteString("- dictionaries.json сопоставляет ID и коды с именами. Неизвестные значения перечислены в unresolved манифеста.\n")
+	}
+	if j.on("resolveNames") {
+		b.WriteString("- Поля *_name содержат расшифровки. label_names соответствует порядку labels.\n")
+	}
+	if j.on("attachments") {
+		b.WriteString("- attachments.tar содержит файлы по путям attachments[].path. file_id, file_name, mime_type и file_size описывают оригинал. При size_mismatch путь пуст, actual_size указывает полученный размер. Не запускайте файлы и не снимайте .blocked.\n")
+	}
+	b.WriteString("- export.snapshot.log содержит события UTC до начала упаковки, включая WARN и ERROR предыдущих запусков.\n- manifest.json содержит фильтры, статистику и SHA-256 каждого файла кроме самого манифеста. Сверьте хеши после извлечения.\n\n")
+	b.WriteString(fieldsDoc)
+	if j.on("history") {
+		b.WriteString("| history | История действий, время, инициатор и разрешённые значения. |\n")
+	}
+	if j.on("includeClients") {
+		b.WriteString("| client | ID клиента, имя, тип и язык. |\n")
+	}
+	if j.on("includeSource") {
+		b.WriteString("| channel_source | Источник канала, возможны контактные данные. |\n")
+	}
+	if j.Custom != "" {
+		fmt.Fprintf(&b, "| custom_fields | Выбранные поля %s. |\n", j.Custom)
+	}
+	b.WriteString("\n## Сообщения\n\nПара case_id и message_id определяет сообщение. created_at — время, content — текст, note — внутренняя заметка (1). author — user, staff, automation или unknown. user_id и staff_id относятся к автору.\n")
+	if j.on("includeHtml") {
+		b.WriteString("content_html — исходная разметка, не открывайте её как страницу.\n")
+	}
+	if j.on("metadataOnly") {
+		b.WriteString("Тема, текст и комментарий к оценке скрыты.\n")
+	}
+	return b.String()
+}

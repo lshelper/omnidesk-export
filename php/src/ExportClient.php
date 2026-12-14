@@ -1,0 +1,362 @@
+<?php
+
+namespace Omnidesk\Export;
+
+use GuzzleHttp\ClientInterface;
+use GuzzleHttp\Exception\TransferException;
+use GuzzleHttp\Psr7\FnStream;
+use GuzzleHttp\Psr7\Utils;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\StreamInterface;
+use RuntimeException;
+
+final class ExportClient
+{
+    private $http;
+    private $interval;
+    private $percent;
+    private $accountLimit;
+    private $nextRequest = 0;
+    private $sleep;
+    private $rateState;
+    private $requests = 0;
+    private $started;
+    private $left;
+    private $firstRequest;
+    private $progress;
+    private $log;
+    private $waitingForReset = false;
+    private $extraWait = 0.0;
+
+    private array $attachmentHosts;
+
+    /** @param int|string $rpm Fixed requests per minute or a share such as "30%". */
+    public function __construct(ClientInterface $http, $rpm, ?callable $sleep = null, array $attachmentHosts = [])
+    {
+        $this->http = $http;
+        $this->attachmentHosts = $attachmentHosts;
+        if (is_string($rpm) && preg_match('/^([1-9][0-9]?|100)%$/D', $rpm, $matches)) {
+            $this->percent = (int)$matches[1];
+            // Pace transport retries conservatively until Omni reports the account limit.
+            $this->interval = 60;
+        } elseif ((is_int($rpm) || (is_string($rpm) && ctype_digit($rpm))) && $rpm >= 1 && $rpm <= 1500) {
+            $this->interval = 60 / (int)$rpm;
+        } else {
+            throw new \InvalidArgumentException('rpm must be 1..1500 or 1%..100%');
+        }
+        $this->sleep = $sleep ?? static function (float $seconds): void {
+            usleep((int)ceil($seconds * 1000000));
+        };
+    }
+
+    public function useRateState(?ExportRateState $files, ?callable $progress = null, ?ExportLog $log = null): void
+    {
+        $this->log = $log;
+        $this->rateState = $files;
+        $this->progress = $progress;
+        $this->waitingForReset = false;
+        $this->extraWait = 0.0;
+        if ($files !== null) {
+            if ($log) {
+                $log->event('RATE_CONFIG', ['rpm' => $this->percent === null ? $this->rate() : $this->percent . '%']);
+            }
+            $this->started = microtime(true);
+            $this->requests = 0;
+            $this->firstRequest = null;
+            $this->nextRequest = $files->nextRequestTime();
+        }
+    }
+
+    public function requests(): int
+    {
+        return $this->requests;
+    }
+
+    public function rate(): float
+    {
+        return min(60 / $this->interval, $this->accountLimit ?? PHP_INT_MAX);
+    }
+
+    public static function duration(float $seconds): string
+    {
+        $time = (int)ceil($seconds);
+
+        return sprintf('%02d:%02d:%02d', intdiv($time, 3600), intdiv($time, 60) % 60, $time % 60);
+    }
+
+    public function extraWait(): float
+    {
+        return $this->extraWait;
+    }
+
+    public function pendingWait(): float
+    {
+        // The base ETA already includes one normal interval before the next request.
+        return max(0, $this->nextRequest - microtime(true) - 60 / $this->rate());
+    }
+
+    private function delaySeconds(): int
+    {
+        return (int)ceil(max(0, $this->nextRequest - microtime(true)));
+    }
+
+    public function projectedSeconds(int $requests): int
+    {
+        $interval = 60 / $this->rate();
+        if ($this->requests > 1) {
+            $interval = max($interval, (microtime(true) - $this->firstRequest) / ($this->requests - 1));
+        }
+
+        return (int)ceil($requests * $interval + $this->pendingWait());
+    }
+
+    public function statistics(): string
+    {
+        $elapsed = microtime(true) - $this->started;
+        $speed = $this->requests > 1 && $elapsed > 0
+            ? sprintf('%.1f', ($this->requests - 1) * 60 / $elapsed)
+            : '-';
+
+        return sprintf(
+            '%d requests, %s rpm (cap %s), Omni left %s/%s, elapsed %s',
+            $this->requests,
+            $speed,
+            round($this->rate(), 2),
+            $this->left ?? '?',
+            $this->accountLimit ?? '?',
+            self::duration(floor($elapsed))
+        );
+    }
+
+    private function saveRateState(): void
+    {
+        if ($this->rateState !== null) {
+            $this->rateState->saveNextRequestTime($this->nextRequest);
+        }
+    }
+
+    public function page(string $path, array $query, string $key): array
+    {
+        $context = sprintf('%s page=%d', $path, $query['page']);
+        $query['limit'] = 100;
+        if (in_array($key, ['custom_channel', 'language'], true)) {
+            $query = [];
+        }
+        $params = preg_replace('/%5B\d+%5D/', '%5B%5D', http_build_query($query));
+        return $this->request($path, $context, ['query' => $params], $key);
+    }
+
+    public function profile(int $id): array
+    {
+        $data = $this->request("users/$id.json", 'user profile', [], 'profile');
+        if ($this->integer($data['user_id'] ?? null, 'user_id', 1) !== $id) {
+            throw new RuntimeException('Unexpected user profile');
+        }
+
+        return array_intersect_key($data, array_flip(['user_id', 'user_full_name', 'type', 'language_id']));
+    }
+
+    public function download(string $url, string $host, int $size): StreamInterface
+    {
+        if (!preg_match('~^https://([^/]+)/([^?]*)(.*)$~iD', $url, $parts)
+            || !in_array(strtolower($parts[1]), array_merge([strtolower($host)], $this->attachmentHosts), true)
+            || strpos($url, '\\') !== false || preg_match('/[\x00-\x1f\x7f]/', $url)
+            || strpbrk($parts[3], ' #') !== false) {
+            throw new RuntimeException('Invalid attachment URL or unexpected host');
+        }
+        // Omni may return literal spaces and hashes in filenames. Preserve signed queries.
+        $path = str_replace([' ', '#'], ['%20', '%23'], $parts[2]);
+        $url = 'https://' . $parts[1] . '/' . $path . $parts[3];
+
+        return $this->request($url, 'attachment', ['auth' => null, 'decode_content' => true], null, $size);
+    }
+
+    private function attachmentSink(int $size): StreamInterface
+    {
+        // Keep one extra decoded byte for the archive's overflow check. Drain error
+        // responses so their HTTP status and Retry-After reach the rate limiter.
+        $buffer = Utils::streamFor();
+        $received = 0;
+
+        return FnStream::decorate($buffer, [
+            'getMetadata' => static function ($key = null) use ($buffer, &$received) {
+                return $key === 'decoded_bytes' ? $received : $buffer->getMetadata($key);
+            },
+            'write' => static function (string $chunk) use ($buffer, $size, &$received): int {
+                $received += strlen($chunk);
+                $length = strlen($chunk);
+                $keep = min($length, $size + 1 - $buffer->tell());
+                if ($keep > 0 && $buffer->write(substr($chunk, 0, $keep)) !== $keep) {
+                    throw new RuntimeException('Cannot buffer attachment');
+                }
+
+                return $length;
+            },
+        ]);
+    }
+
+    /** @return array|StreamInterface */
+    private function request(string $path, string $context, array $options, ?string $key, ?int $attachmentSize = null)
+    {
+        for ($attempt = 0; $attempt < 4; $attempt++) {
+            $delay = $this->nextRequest - microtime(true);
+            if ($delay > 0) {
+                if ($this->progress && ($this->waitingForReset || $delay >= 10 || $this->pendingWait() > 0)) {
+                    $reason = $this->waitingForReset ? 'API limit reset' : 'next API request';
+                    ($this->progress)("Waiting for $reason: " . self::duration($delay));
+                }
+                $beforeWait = microtime(true);
+                ($this->sleep)($delay);
+                $this->extraWait += max(0, microtime(true) - $beforeWait - 60 / $this->rate());
+            }
+            if ($this->log && $this->waitingForReset) {
+                $this->log->event('RATE_LIMIT_RESUMED');
+            }
+            $this->waitingForReset = false;
+            $started = microtime(true);
+            $this->nextRequest = $started + $this->interval;
+            // Reserve the interval even if the process stops during the request.
+            $this->saveRateState();
+            $status = 0;
+            try {
+                if ($this->requests === 0) {
+                    $this->firstRequest = $started;
+                }
+                if ($attachmentSize !== null) {
+                    $options['sink'] = $this->attachmentSink($attachmentSize);
+                }
+                $this->requests++;
+                $response = $this->http->request('GET', $path, $options + [
+                    'http_errors' => false,
+                    'allow_redirects' => false,
+                ]);
+                $status = $response->getStatusCode();
+                $this->applyLimits($response, $status, $started);
+                $this->saveRateState();
+                if ($status === 200) {
+                    if ($this->log && $attempt > 0) {
+                        $this->log->recovered(['resource' => $key ?? 'attachment', 'attempts' => $attempt + 1]);
+                    }
+                    if ($key === null) {
+                        $body = $response->getBody();
+                        if ($body->isSeekable()) {
+                            $body->rewind();
+                        }
+
+                        return $body;
+                    }
+                    try {
+                        return $this->decode((string)$response->getBody(), $key);
+                    } catch (\JsonException | RuntimeException $error) {
+                        $reason = $error instanceof \JsonException ? 'Invalid JSON' : $error->getMessage();
+                        throw new RuntimeException(sprintf('%s %s attempts=%d', $reason, $context, $attempt + 1));
+                    }
+                }
+                if (!in_array($status, [429, 500, 502, 503, 504], true)) {
+                    break;
+                }
+            } catch (TransferException $e) {
+                // Transport errors may contain credentials or response data. Do not print them.
+            }
+            $this->nextRequest = max($this->nextRequest, microtime(true) + 2 ** $attempt + random_int(0, 1000) / 1000);
+            $this->saveRateState();
+            if ($this->log && $attempt < 3) {
+                $this->log->retry([
+                    'resource' => $key ?? 'attachment',
+                    'status' => $status ?: 'connection',
+                    'attempt' => $attempt + 1,
+                    'delay_s' => $this->delaySeconds(),
+                ]);
+            }
+        }
+
+        $reason = $status ? "Omnidesk HTTP $status" : 'Omnidesk connection failed';
+        throw new RuntimeException(sprintf('%s %s attempts=%d', $reason, $context, min(4, $attempt + 1)), $status);
+    }
+
+    private function applyLimits(ResponseInterface $response, int $status, float $started): void
+    {
+        $previousLimit = $this->accountLimit;
+        $header = $response->getHeaderLine('rate_limit_per_minute');
+        if (ctype_digit($header) && (int)$header > 0) {
+            $this->accountLimit = (int)$header;
+        }
+        $limit = $this->accountLimit;
+        if ($this->percent !== null) {
+            if ($limit === null && $status === 200) {
+                throw new RuntimeException('Missing rate_limit_per_minute. Set a fixed --rpm to continue.');
+            }
+            if ($limit !== null) {
+                $share = $limit * $this->percent / 100;
+                $this->interval = 60 / ($share < 1 ? $share : floor($share));
+                $this->nextRequest = $started + $this->interval;
+            }
+        }
+        if ($this->log && $previousLimit !== $limit) {
+            $this->log->event('RATE_LIMIT', ['account' => $limit, 'effective' => round($this->rate(), 2)]);
+        }
+        $left = $response->getHeaderLine('api_calls_left');
+        $this->left = ctype_digit($left) ? (int)$left : null;
+        $retry = $response->getHeaderLine('Retry-After') ?: $response->getHeaderLine('retry_after');
+        $wait = is_numeric($retry) ? (int)$retry : (int)strtotime($retry) - time();
+        if ($this->percent === null && $limit > 0) {
+            $this->nextRequest = max($this->nextRequest, microtime(true) + 60 / $limit);
+        }
+        if ($status === 429 || ($left !== '' && (int)$left <= max(1, ceil(($limit ?? 0) / 5)))) {
+            $this->waitingForReset = true;
+            $this->nextRequest = max($this->nextRequest, microtime(true) + ($wait > 0 ? $wait : 60) + 1);
+        }
+        if ($status >= 400 && $response->hasHeader('Retry-After')) {
+            $this->nextRequest = max($this->nextRequest, microtime(true) + $wait);
+        }
+        if ($this->log && $this->waitingForReset) {
+            $this->log->rateLimit($status, $this->delaySeconds());
+        }
+    }
+
+    private function decode(string $body, string $key): array
+    {
+        $data = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+        if ($key === 'profile') {
+            if (!is_array($data['user'] ?? null)) {
+                throw new RuntimeException('Invalid user profile');
+            }
+
+            return $data['user'];
+        }
+        $total = $this->integer($data['total_count'] ?? null, 'total_count', 0);
+        if ($key === 'changelog') {
+            if (!is_array($data['changelog'] ?? null)) {
+                throw new RuntimeException('Invalid changelog');
+            }
+
+            return [$total, $data['changelog']];
+        }
+        unset($data['total_count']);
+        $items = [];
+        foreach ($data as $row) {
+            $item = $row[$key] ?? null;
+            $idField = $key === 'custom_channel' ? 'channel_id' : $key . '_id';
+            $id = $this->integer($item[$idField] ?? null, $idField, 1);
+            if (isset($items[$id])) {
+                throw new RuntimeException("Duplicate $key");
+            }
+            $items[$id] = $item;
+        }
+
+        return [$total, $items];
+    }
+
+    private function integer($value, string $field, int $minimum): int
+    {
+        if (!is_int($value) && !(is_string($value) && ctype_digit($value))) {
+            throw new RuntimeException("Invalid $field");
+        }
+        $number = filter_var($value, FILTER_VALIDATE_INT);
+        if ($number === false || $number < $minimum) {
+            throw new RuntimeException("Invalid $field");
+        }
+
+        return $number;
+    }
+}

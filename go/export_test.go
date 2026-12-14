@@ -1,0 +1,101 @@
+package main
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func expectFailure(t *testing.T, want string, run func()) {
+	t.Helper()
+	defer func() {
+		f, ok := recover().(failure)
+		if !ok || !strings.Contains(f.message, want) {
+			t.Fatalf("expected failure %q, got %q", want, f.message)
+		}
+	}()
+	run()
+}
+
+func TestRate(t *testing.T) {
+	for _, test := range []struct {
+		limit     int
+		rpm       string
+		effective float64
+	}{
+		{260, "30%", 78}, {1, "30%", 0.3}, {2, "10", 2},
+	} {
+		j := job{config: config{rpm: test.rpm}, rateFile: filepath.Join(t.TempDir(), "state")}
+		j.setRate()
+		header := http.Header{}
+		header.Set("rate_limit_per_minute", fmt.Sprint(test.limit))
+		start := time.Now()
+		j.limits(&http.Response{StatusCode: 200, Header: header}, start)
+		expected := time.Duration(float64(time.Minute) / test.effective)
+		if delta := j.next.Sub(start) - expected; delta < 0 || delta > time.Second {
+			t.Fatalf("pacing: %v", delta)
+		}
+		header.Set("Retry-After", "300")
+		j.limits(&http.Response{StatusCode: 429, Header: header}, start)
+		if j.next.Sub(start) < 300*time.Second {
+			t.Fatal("Retry-After ignored")
+		}
+	}
+	j := job{config: config{rpm: "30%"}}
+	j.setRate()
+	expectFailure(t, "missing rate_limit", func() { j.limits(&http.Response{StatusCode: 200}, time.Now()) })
+}
+func TestCheckpoint(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "case-42")
+	savePart(path, object{"case_id": 42})
+	var record object
+	if !loadPart(path, &record) || str(record["case_id"]) != "42" {
+		t.Fatal("invalid checkpoint")
+	}
+	b, e := os.ReadFile(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	b[len(b)-2] = '3'
+	if e := os.WriteFile(path, b, 0600); e != nil {
+		t.Fatal(e)
+	}
+	expectFailure(t, "checksum", func() { loadPart(path, &record) })
+}
+
+func TestAttachmentPolicy(t *testing.T) {
+	j := job{config: config{hosts: map[string]bool{"files.example.invalid": true}}}
+	for _, u := range []string{"http://files.example.invalid/file", "https://files.example.invalid.other/file", "https://files.example.invalid@other/file", "https://user@files.example.invalid/file", "https://files.example.invalid:9999/x"} {
+		expectFailure(t, "attachment", func() { j.attachmentURL(u) })
+	}
+	for _, name := range []string{"demo.sh", "app.EXE", "payload.js", "photo.jpg.exe", "demo.html", "x.lnk"} {
+		if !strings.HasSuffix(suffix(name, "text/plain", []byte("sample content")), ".blocked") {
+			t.Fatal(name)
+		}
+	}
+	if suffix("file.JPG", "image/jpeg", []byte("text")) != ".JPG.blocked" {
+		t.Fatal("incorrect MIME handling")
+	}
+	if suffix("file.PNG", "image/png", []byte("\x89PNG\r\n\x1a\n")) != ".PNG" {
+		t.Fatal("PNG blocked")
+	}
+}
+
+func TestHistoryBoundary(t *testing.T) {
+	if !overlaps([]string{"1", "2", "3"}, []string{"2", "3", "4"}) || overlaps([]string{"1", "2"}, []string{"3", "1"}) {
+		t.Fatal("incorrect overlap detection")
+	}
+	a := object{"data": object{"id": 7, "value": []int{1, 2}}}
+	b := object{"data": object{"value": []int{1, 2}, "id": 7}}
+	if hash(encode(a)) != hash(encode(b)) {
+		t.Fatal("unstable object order")
+	}
+	obj(b["data"])["value"] = []int{2, 1}
+	if hash(encode(a)) == hash(encode(b)) {
+		t.Fatal("lost array order")
+	}
+}

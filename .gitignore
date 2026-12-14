@@ -1,0 +1,11 @@
+.env*
+/exports/
+**/exports/
+vendor/
+*.phar
+*.zip
+*.tar
+*.log
+.DS_Store
+/bin/
+/go/omnidesk-export
