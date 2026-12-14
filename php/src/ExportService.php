@@ -812,6 +812,13 @@ final class ExportService
             return;
         }
         $tag = $node->nodeName;
+        if ($tag === 'img' && $node instanceof \DOMElement) {
+            $alt = $node->getAttribute('alt');
+            if (preg_match('/\S/u', $alt)) {
+                $text .= $alt;
+            }
+            return;
+        }
         if (in_array($tag, ['head', 'script', 'style', 'template'], true)) {
             return;
         }

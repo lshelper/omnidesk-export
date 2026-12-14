@@ -162,6 +162,14 @@ func messageText(row object) string {
 		}
 		block := false
 		switch n.Data {
+		case "img":
+			for _, attr := range n.Attr {
+				if attr.Key == "alt" && strings.TrimSpace(attr.Val) != "" {
+					b.WriteString(attr.Val)
+					break
+				}
+			}
+			return
 		case "head", "script", "style", "template":
 			return
 		case "pre":

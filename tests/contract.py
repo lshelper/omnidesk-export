@@ -106,6 +106,7 @@ class API(BaseHTTPRequestHandler):
                         content_html="<p>Hi &amp; welcome</p><script>hidden</script><div>Line 2</div>"
                                      "<blockquote>First</blockquote><blockquote>Second</blockquote>"
                                      "<pre>3</pre><pre>4</pre><pre>\n  a\n\n    <code>b &amp; c</code><br>  d</pre>"
+                                     '<p><img alt="Payment &amp; status" src="cid:test"><img alt=" "></p>'
                                      "<section>End</section>")
             staff = dict(message_id=2, note=False, staff_id=8, content="Reply", sent_at=SENT,
                          rating="middle", rating_comment="Message feedback", rated_staff_id=9,
@@ -198,7 +199,7 @@ def inspect(folder, fmt):
             assert rows[0]["messages"][0]["sent_at"] is None
             assert rows[0]["messages"][1]["sent_at"] == SENT
             assert rows[0]["messages"][0]["content"] == (
-                "Hi & welcome\nLine 2\nFirst\nSecond\n3\n4\n  a\n\n    b & c\n  d\nEnd"
+                "Hi & welcome\nLine 2\nFirst\nSecond\n3\n4\n  a\n\n    b & c\n  d\nPayment & status\nEnd"
             )
         else:
             rows = []
