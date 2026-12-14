@@ -20,6 +20,8 @@ final class ExportClient
     private $sleep;
     private $rateState;
     private $requests = 0;
+    private $profiles = [];
+    private $staffPages = [];
     private $started;
     private $left;
     private $firstRequest;
@@ -51,6 +53,8 @@ final class ExportClient
 
     public function useRateState(?ExportRateState $files, ?callable $progress = null, ?ExportLog $log = null): void
     {
+        $this->profiles = [];
+        $this->staffPages = [];
         $this->log = $log;
         $this->rateState = $files;
         $this->progress = $progress;
@@ -146,14 +150,42 @@ final class ExportClient
         return $this->request($path, $context, ['query' => $params], $key);
     }
 
+    /** Only retain the two fields needed by the dictionary, never the raw staff records. */
+    public function staffPage(int $page): array
+    {
+        if (isset($this->staffPages[$page])) {
+            if ($this->log) {
+                $this->log->cacheHit('staff_page_hits');
+            }
+            return $this->staffPages[$page];
+        }
+
+        [$total, $items] = $this->page('staff.json', ['page' => $page], 'staff');
+        $names = [];
+        foreach ($items as $id => $item) {
+            $names[$id] = ['staff_full_name' => $item['staff_full_name'] ?? null];
+        }
+        $this->staffPages[$page] = [$total, $names];
+
+        return $this->staffPages[$page];
+    }
+
     public function profile(int $id): array
     {
+        if (isset($this->profiles[$id])) {
+            if ($this->log) {
+                $this->log->cacheHit('profile_hits');
+            }
+            return $this->profiles[$id];
+        }
         $data = $this->request("users/$id.json", 'user profile', [], 'profile');
         if ($this->integer($data['user_id'] ?? null, 'user_id', 1) !== $id) {
             throw new RuntimeException('Unexpected user profile');
         }
 
-        return array_intersect_key($data, array_flip(['user_id', 'user_full_name', 'type', 'language_id']));
+        $this->profiles[$id] = array_intersect_key($data, array_flip(['user_id', 'user_full_name', 'type', 'language_id']));
+
+        return $this->profiles[$id];
     }
 
     public function download(string $url, string $host, int $size): StreamInterface
@@ -226,6 +258,9 @@ final class ExportClient
                     $options['sink'] = $this->attachmentSink($attachmentSize);
                 }
                 $this->requests++;
+                if ($this->log) {
+                    $this->log->request($key ?? 'attachment', $attempt > 0);
+                }
                 $response = $this->http->request('GET', $path, $options + [
                     'http_errors' => false,
                     'allow_redirects' => false,

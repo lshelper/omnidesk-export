@@ -19,6 +19,21 @@ final class ExportLog
     private $stage = 'initialize';
     private $context = [];
     private $checkpoint = [];
+    private $reported = false;
+    private $requests = [
+        'cases' => 0,
+        'messages' => 0,
+        'history' => 0,
+        'profiles' => 0,
+        'dictionaries' => 0,
+        'attachments' => 0,
+    ];
+    private $extra = [
+        'retries' => 0,
+        'profile_hits' => 0,
+        'staff_page_hits' => 0,
+        'replayed_cases' => 0,
+    ];
 
     public function __construct(int $interval = 60)
     {
@@ -160,11 +175,45 @@ final class ExportLog
         }
     }
 
+    public function request(string $resource, bool $retry): void
+    {
+        $section = [
+            'case' => 'cases',
+            'message' => 'messages',
+            'changelog' => 'history',
+            'profile' => 'profiles',
+            'attachment' => 'attachments',
+        ][$resource] ?? 'dictionaries';
+        $this->requests[$section]++;
+        if ($retry) {
+            $this->extra['retries']++;
+        }
+    }
+
+    public function cacheHit(string $counter): void
+    {
+        $this->extra[$counter]++;
+    }
+
+    public function replayedCase(): void
+    {
+        $this->extra['replayed_cases']++;
+    }
+
+    public function requestSummary(): void
+    {
+        if (!$this->reported) {
+            $this->event('REQUESTS', ['total' => array_sum($this->requests)] + $this->requests + $this->extra);
+            $this->reported = true;
+        }
+    }
+
     public function result(int $requests, bool $success): void
     {
         if (!$this->stream) {
             return;
         }
+        $this->requestSummary();
         $this->event('API', [
             'requests' => $requests,
             'retries' => $this->retries,

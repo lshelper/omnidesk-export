@@ -179,6 +179,11 @@ func (j *job) index(state *exportState) []string {
 func (j *job) collect(parts []string, days []dayCheckpoint, d dictionaries) {
 	start := time.Now()
 	done, added := 0, 0
+	marker := j.path("active-case")
+	previous, err := os.ReadFile(marker)
+	if err != nil && !os.IsNotExist(err) {
+		check(err)
+	}
 	j.event("INFO", "EXPORT_START", " total=", len(parts))
 	for _, day := range days {
 		tickets := j.readDay(day)
@@ -187,6 +192,11 @@ func (j *job) collect(parts []string, days []dayCheckpoint, d dictionaries) {
 			var full object
 			if !loadPart(path, &full) {
 				j.space(0)
+				id := str(t["case_id"])
+				if string(previous) == id {
+					j.stats.replayedCases++
+				}
+				atomic(marker, []byte(id))
 				j.enrich(t)
 				j.space(int64(len(encode(t))) + 128)
 				savePart(path, t)
@@ -209,6 +219,9 @@ func (j *job) collect(parts []string, days []dayCheckpoint, d dictionaries) {
 		}
 	}
 	require(done == len(parts), "incomplete index")
+	if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
+		check(err)
+	}
 }
 
 var temporaryName = regexp.MustCompile(`^(case-[0-9]+|day-[0-9]{4}-[0-9]{2}-[0-9]{2}|blob-[0-9a-f]{64}|[.](download|tmp)-[0-9]+)$`)

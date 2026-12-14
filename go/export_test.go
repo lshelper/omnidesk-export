@@ -124,3 +124,19 @@ func TestFailedTarReplacement(t *testing.T) {
 		t.Fatal("failed build replaced previous TAR or left temporary output")
 	}
 }
+
+func TestRequestCategories(t *testing.T) {
+	var stats requestStats
+	stats.record("/api/cases.json", false, false)
+	stats.record("/api/cases/10/messages.json", false, false)
+	stats.record("/api/cases/10/changelog.json", false, false)
+	stats.record("/api/users/1.json", false, false)
+	stats.record("/api/staff.json", false, false)
+	// An attachment URL can have the same suffix as an API endpoint.
+	stats.record("/files/messages.json", true, false)
+	stats.record("/files/messages.json", true, true)
+	want := requestStats{cases: 1, messages: 1, history: 1, profiles: 1, dictionaries: 1, attachments: 2, retries: 1}
+	if stats != want {
+		t.Fatalf("unexpected request breakdown: %+v", stats)
+	}
+}

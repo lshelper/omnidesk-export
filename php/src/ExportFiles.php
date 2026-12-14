@@ -383,10 +383,24 @@ final class ExportFiles
         if (fseek($this->index, $this->state['position']) !== 0) {
             throw new RuntimeException('Cannot seek index');
         }
+        // A saved ticket is skipped by position. Only an uncommitted ticket can match.
+        $marker = $this->dir . '/active-case';
+        $previous = is_file($marker) && !is_link($marker) ? file_get_contents($marker) : null;
         while (($line = fgets($this->index)) !== false) {
             // Keep nested JSON objects intact, including {} and numeric property names.
             $case = (array)json_decode($line, false, 512, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
+            $id = (string)$case['case_id'];
+            if ($previous === $id) {
+                $this->log->replayedCase();
+            }
+            if (is_link("$marker.tmp") || file_put_contents("$marker.tmp", $id) !== strlen($id)
+                || !rename("$marker.tmp", $marker)) {
+                throw new RuntimeException('Cannot save active case');
+            }
             yield $case;
+        }
+        if (is_file($marker) && !unlink($marker)) {
+            throw new RuntimeException('Cannot clear active case');
         }
     }
 
@@ -534,6 +548,7 @@ final class ExportFiles
             $checksums['dictionaries.json'] = $this->state['dictionaryHash'];
         }
         $this->log->stage('package');
+        $this->log->requestSummary();
         $this->log->event('PACKAGE_START');
         $package = new ExportPackage($this->dir, $this->disk);
         $entryCount = $package->publish([

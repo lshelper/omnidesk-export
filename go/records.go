@@ -318,17 +318,29 @@ func (j *job) enrich(t object) {
 		j.stage = "profile case=" + k
 		t["client"] = nil
 		if uid := str(t["user_id"]); uid != "" && uid != "0" {
-			var profile struct{ User object }
-			b := j.json("users/" + uid + ".json")
-			check(decoder(bytes.NewReader(b)).Decode(&profile))
-			require(str(profile.User["user_id"]) == uid, "unexpected profile")
-			safe := object{}
-			for _, key := range strings.Fields("user_id user_full_name type language_id") {
-				if v, ok := profile.User[key]; ok {
-					safe[key] = v
-				}
-			}
-			t["client"] = safe
+			t["client"] = j.profile(uid)
 		}
 	}
+}
+
+func (j *job) profile(uid string) object {
+	if cached, ok := j.profiles[uid]; ok {
+		j.stats.profileHits++
+		return cached
+	}
+	var profile struct{ User object }
+	b := j.json("users/" + uid + ".json")
+	check(decoder(bytes.NewReader(b)).Decode(&profile))
+	require(str(profile.User["user_id"]) == uid, "unexpected profile")
+	safe := object{}
+	for _, key := range strings.Fields("user_id user_full_name type language_id") {
+		if v, ok := profile.User[key]; ok {
+			safe[key] = v
+		}
+	}
+	if j.profiles == nil {
+		j.profiles = make(map[string]object)
+	}
+	j.profiles[uid] = safe
+	return safe
 }

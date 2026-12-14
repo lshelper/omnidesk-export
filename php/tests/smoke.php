@@ -848,6 +848,57 @@ try {
     $history = file_get_contents("$job/export.log");
     checkExport(strpos($history, 'HTTP_RECOVERED resource=attachment attempts=2 case=1 message=12 file=345') !== false, 'Recovery context');
     checkExport(strpos($history, 'API requests=3 retries=1 recovered=1') !== false, 'Retry totals');
+    checkExport(
+        strpos($history, 'REQUESTS total=3 cases=0 messages=1 history=0 profiles=0 dictionaries=0 attachments=2 retries=1') !== false,
+        'Attachment retry breakdown'
+    );
+    checkExport(strpos($history, 'replayed_cases=1') !== false, 'Missing interrupted case counter');
+
+    // The second author is only known after reading messages. Both names were on page one.
+    $sameClient = $first;
+    $sameClient['case']['user_id'] = 101;
+    $sameClient['case']['staff_id'] = 73;
+    $again = $sameClient;
+    $again['case']['case_id'] = 2;
+    $cachedOptions = ['includeClients' => true, 'dictionaries' => true, 'resolveNames' => true] + $options;
+    $cachePages = [
+        exportPage(2, [$sameClient, $again]),
+        exportPage(0, []),
+        exportPage(0, []),
+        exportPage(3, [
+            ['staff' => ['staff_id' => 73, 'staff_full_name' => 'Assigned']],
+            ['staff' => ['staff_id' => 7, 'staff_full_name' => 'Reply author']],
+            ['staff' => ['staff_id' => 98, 'staff_full_name' => 'Unused']],
+        ]),
+        exportPage(1, [$reply]),
+        new Response(200, [], '{"user":{"user_id":101,"user_full_name":"Client","user_email":"omit-me"}}'),
+        exportPage(1, [$reply]),
+    ];
+    $requests = [];
+    $service = exportMock(array_merge($cachePages, $cachePages), $requests, $delays);
+    foreach (['cache-first', 'cache-second'] as $name) {
+        $cacheDir = "$dir/$name";
+        mkdir($cacheDir, 0700);
+        $requests = [];
+        $service->run($cacheDir, $cachedOptions, $progress);
+        checkExport(count($requests) === 7, 'Cache leaked across runs or missed a hit');
+        $rows = file("$cacheDir/tickets.jsonl");
+        $one = json_decode($rows[0], true, 512, JSON_THROW_ON_ERROR);
+        $two = json_decode($rows[1], true, 512, JSON_THROW_ON_ERROR);
+        checkExport($one['client'] === $two['client'] && !isset($two['client']['user_email']), 'Profile projection');
+        $dict = json_decode(file_get_contents("$cacheDir/dictionaries.json"), true, 512, JSON_THROW_ON_ERROR);
+        checkExport($dict['staff'][7]['name'] === 'Reply author' && !isset($dict['staff'][98]), 'Staff page reuse');
+        $summary = file_get_contents("$cacheDir/export.snapshot.log");
+    checkExport(
+        strpos($summary, 'REQUESTS total=7 cases=1 messages=2 history=0 profiles=1 dictionaries=3 attachments=0') !== false,
+        'Cache request breakdown'
+    );
+    checkExport(
+        strpos($summary, 'profile_hits=1 staff_page_hits=1 replayed_cases=0') !== false,
+        'Cache counters'
+    );
+        checkExport(!file_exists("$cacheDir/active-case"), 'Stale case marker');
+    }
 
     $custom = $closed;
     $custom['case']['channel'] = 'cch123';
@@ -1017,7 +1068,7 @@ try {
         ];
         $responses = [
             exportPage(1, [$example]), exportPage(0, []), exportPage(0, []),
-            exportPage(2, [
+            exportPage(3, [
                 ['staff' => ['staff_id' => 73, 'staff_full_name' => 'Assigned']],
                 ['staff' => ['staff_id' => 7, 'staff_full_name' => 'Rated']],
             ]),
@@ -1026,7 +1077,7 @@ try {
             exportPage(2, ['changelog' => [$events[0]]]),
             exportPage(2, ['changelog' => [$events[1]]]),
             new Response(200, [], json_encode(['user' => ['user_id' => 101, 'type' => 'email', 'user_email' => 'private']])),
-            exportPage(1, [['staff' => ['staff_id' => 99, 'staff_full_name' => 'Other']]]),
+            exportPage(3, [['staff' => ['staff_id' => 99, 'staff_full_name' => 'Other']]]),
         ];
         if ($format === 'jsonl') {
             $third = ['created_at' => 'later'] + $events[0];

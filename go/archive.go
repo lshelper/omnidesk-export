@@ -255,6 +255,7 @@ func (j *job) packageFiles(parts []string, d dictionaries, missing map[string][]
 	if stats["attachments_skipped"] > 0 {
 		fmt.Println("Skipped attachments:", stats["attachments_skipped"])
 	}
+	j.requestSummary()
 	j.event("INFO", "PACKAGE_START", " tickets=", len(parts), " messages=", stats["messages"], " files=", stats["attachments"], " files_skipped=", stats["attachments_skipped"], " requests=", j.requests)
 	check(j.log.Sync())
 	b, e := os.ReadFile(j.path("export.log"))

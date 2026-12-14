@@ -188,7 +188,15 @@ func parse() config {
 	return c
 }
 
+type requestStats struct {
+	cases, messages, history, profiles, dictionaries, attachments int
+	retries, profileHits, replayedCases                           int
+	reported                                                      bool
+}
+
 type job struct {
+	stats    requestStats
+	profiles map[string]object
 	config
 	dir, rateFile, stage               string
 	client                             *http.Client
@@ -212,6 +220,19 @@ func (j *job) event(level, name string, fields ...any) {
 		_, e := fmt.Fprintf(j.log, "%s %s %s%s\n", time.Now().UTC().Format(time.RFC3339), level, name, fmt.Sprint(fields...))
 		check(e)
 	}
+}
+
+func (j *job) requestSummary() {
+	s := &j.stats
+	if s.reported {
+		return
+	}
+	s.reported = true
+	j.event("INFO", "REQUESTS", " total=", j.requests, " cases=", s.cases,
+		" messages=", s.messages, " history=", s.history, " profiles=", s.profiles,
+		" dictionaries=", s.dictionaries, " attachments=", s.attachments,
+		" retries=", s.retries, " profile_hits=", s.profileHits,
+		" staff_page_hits=0 replayed_cases=", s.replayedCases)
 }
 
 func (j *job) run() {
@@ -272,6 +293,7 @@ func (j *job) run() {
 	defer func() {
 		if v := recover(); v != nil {
 			if f, ok := v.(failure); ok {
+				j.requestSummary()
 				j.event("ERROR", "EXPORT_FAILED", " stage=", j.stage, " reason=", strings.ReplaceAll(f.message, " ", "_"), " requests=", j.requests)
 				j.event("INFO", "RESULT", " errors=1 warnings=", j.warnings, " requests=", j.requests)
 			}

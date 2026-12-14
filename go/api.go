@@ -82,6 +82,26 @@ func later(a, b time.Time) time.Time {
 	return b
 }
 
+func (s *requestStats) record(path string, attachment, retry bool) {
+	if retry {
+		s.retries++
+	}
+	switch {
+	case attachment:
+		s.attachments++
+	case path == "/api/cases.json":
+		s.cases++
+	case strings.HasSuffix(path, "/messages.json"):
+		s.messages++
+	case strings.HasSuffix(path, "/changelog.json"):
+		s.history++
+	case strings.HasPrefix(path, "/api/users/"):
+		s.profiles++
+	default:
+		s.dictionaries++
+	}
+}
+
 // Signed attachment URLs are never logged or authenticated.
 func (j *job) get(target string, attachment bool, consume func(io.Reader) error) {
 	if !attachment {
@@ -97,6 +117,7 @@ func (j *job) get(target string, attachment bool, consume func(io.Reader) error)
 		start := time.Now()
 		j.reserveUntil(start.Add(j.pace))
 		j.requests++
+		j.stats.record(req.URL.Path, attachment, attempt > 1)
 		r, e := j.client.Do(req)
 		status := 0
 		if e == nil {

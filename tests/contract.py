@@ -158,6 +158,7 @@ def inspect(folder, fmt):
 def run(cmd, root, fmt):
     API.auth = AUTH
     API.history_attempt = 0
+    REQUESTS.clear()
     root.mkdir(mode=0o700)
     env = dict(os.environ, OMNIDESK_OUTPUT=str(root), OMNIDESK_HOST=HOST, OMNIDESK_API_KEY="test-only",
                OMNIDESK_EMAIL="agent@example.invalid", OMNIDESK_ATTACHMENT_HOSTS="", SSL_CERT_FILE=str(CERT),
@@ -258,7 +259,18 @@ def run(cmd, root, fmt):
     if fmt == "jsonl":
         assert "/api/cases/10/messages.json" not in REQUESTS
     folder, = root.glob("????????????????")
+    summary = [line for line in (folder / "export.snapshot.log").read_text().splitlines()
+               if " INFO REQUESTS " in line][-1]
+    stats = dict(pair.split("=") for pair in summary.split(" REQUESTS ")[1].split())
+    categories = ("cases", "messages", "history", "profiles", "dictionaries", "attachments")
+    assert sum(int(stats[k]) for k in categories) == int(stats["total"]) == len(REQUESTS), (stats, REQUESTS)
+    assert not (folder / "active-case").exists()
+    if fmt == "jsonl":
+        assert stats["replayed_cases"] == "1" and stats["profile_hits"] == "0", stats
     if fmt == "csv":
+        assert REQUESTS.count("/api/staff.json") == REQUESTS.count("/api/users/6.json") == 1, REQUESTS
+        assert stats["profile_hits"] == "1" and stats["replayed_cases"] == "0", stats
+        assert [int(stats[k]) for k in categories] == [1, 2, 4, 1, 4, 3], stats
         archive = folder / "export.zip"
         manifest = folder / "manifest.json"
         journal = (folder / "export.log").read_bytes()

@@ -110,7 +110,9 @@ final class ExportDictionaries
                 $log->stage('dictionaries', ['section' => $section, 'page' => $page]);
                 $progress("Dictionary $section, page $page");
                 try {
-                    [$total, $items] = $client->page($path, ['page' => $page], $key);
+                    [$total, $items] = $key === 'staff'
+                        ? $client->staffPage($page)
+                        : $client->page($path, ['page' => $page], $key);
                 } catch (RuntimeException $error) {
                     if (!in_array($error->getCode(), [403, 404], true)) {
                         throw $error;
