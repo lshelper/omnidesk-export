@@ -118,6 +118,7 @@ final class ExportService
 
     public function estimate(string $root, array $options, callable $progress): array
     {
+        $options += ['metadataOnly' => false, 'includeSource' => false, 'customFields' => []];
         $state = new ExportRateState($root, $options['host']);
         try {
             $this->client->useRateState($state, $progress);
@@ -140,12 +141,12 @@ final class ExportService
             $profileWeights = [];
             foreach ($this->sampleCases($query, $positions, $total, $first) as $case) {
                 $id = (int)$case['case_id'];
-                $this->participantId($case, 'group_id', $id);
+                $ticket = $this->ticket($id, $case, $options);
                 if (isset($ids[$id])) {
                     throw new RuntimeException('Sample changed. Repeat the estimate.');
                 }
                 if (!empty($options['includeClients'])) {
-                    $userId = $this->participantId($case, 'user_id', $id);
+                    $userId = $ticket['user_id'];
                     if ($userId) {
                         // Only extrapolate clients seen once. Repeated IDs share one profile.
                         $profileWeights[$userId] = isset($profileWeights[$userId]) ? 1 : $weights[count($ids)];
@@ -167,10 +168,9 @@ final class ExportService
             $messageRequests = 0;
             $attachmentCount = 0;
             $attachmentBytes = 0;
-            $options['metadataOnly'] = true;
             foreach (array_keys($ids) as $i => $id) {
                 $before = $this->client->requests();
-                $rows = $this->messages($id, $options);
+                $rows = $this->messages($id, $options, estimate: true);
                 $count = count($rows);
                 foreach ($rows as $row) {
                     foreach ($row['attachmentSizes'] ?? [] as $size) {
@@ -285,6 +285,7 @@ final class ExportService
         return $this->client->page('cases.json', $query + [
             'page' => $page,
             'sort' => 'created_at_asc',
+            'show_first_response_time' => 'true',
         ], 'case');
     }
 
@@ -474,7 +475,7 @@ final class ExportService
         $total = null;
         $count = 0;
         for ($page = 1; $page <= 500; $page++) {
-            [$size, $rows] = $this->casePage(['show_first_response_time' => 'true'] + $query, $page);
+            [$size, $rows] = $this->casePage($query, $page);
             if ($size > 50000 && $page === 1) {
                 $start = $query['from_time'];
                 $end = $query['to_time'];
@@ -669,7 +670,7 @@ final class ExportService
         }
     }
 
-    private function messages(int $id, array $options, ?ExportFiles $files = null): array
+    private function messages(int $id, array $options, ?ExportFiles $files = null, bool $estimate = false): array
     {
         $messages = [];
         $seen = [];
@@ -735,14 +736,14 @@ final class ExportService
                     'sent_at' => $sent,
                     'author' => $author,
                     'note' => (int)$note,
-                    'content' => $options['metadataOnly'] ? '' : $this->text($row),
+                    'content' => ($estimate || $options['metadataOnly']) ? '' : $this->text($row),
                     'staff_id' => $staffId,
                     'user_id' => $userId,
                     'rating' => $rating,
                     'rating_comment' => $comment,
                     'rated_staff_id' => $this->participantId($row, 'rated_staff_id', $id),
                 ];
-                if (!empty($options['includeHtml']) && !$options['metadataOnly']) {
+                if (!$estimate && !empty($options['includeHtml']) && !$options['metadataOnly']) {
                     $message['content_html'] = $row['content_html'] ?? '';
                 }
                 if (!empty($options['attachments'])) {

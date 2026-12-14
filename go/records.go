@@ -41,7 +41,7 @@ func (j *job) normalizeRating(t object) {
 	}
 	if v := t["rating_comment"]; v != nil {
 		_, ok := v.(string)
-		require(ok, "invalid rating comment")
+		require(ok, "invalid rating_comment")
 	}
 }
 
@@ -308,19 +308,20 @@ func (j *job) messages(caseID string, estimate *attachmentEstimate, weight int) 
 		m["rating_comment"] = row["rating_comment"]
 		m["rated_staff_id"] = optionalID(row["rated_staff_id"])
 		j.normalizeRating(m)
-		if estimate != nil {
-			if j.on("attachments") {
-				estimate.add(row["attachments"], weight)
-			}
-		} else {
-			if !j.on("metadataOnly") {
-				source := textField(row, "content_html")
-				m["content"] = messageText(textField(row, "content"), source)
+		if !j.on("metadataOnly") {
+			source := textField(row, "content_html")
+			content := textField(row, "content")
+			if estimate == nil {
+				m["content"] = messageText(content, source)
 				if j.on("includeHtml") {
 					m["content_html"] = source
 				}
 			}
-			if j.on("attachments") {
+		}
+		if j.on("attachments") {
+			if estimate != nil {
+				estimate.add(row["attachments"], weight)
+			} else {
 				m["attachments"] = j.download(caseID, str(m["message_id"]), row["attachments"])
 			}
 		}

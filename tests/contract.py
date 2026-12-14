@@ -106,6 +106,7 @@ class API(BaseHTTPRequestHandler):
             if path == "/api/cases.json":
                 for key in ("show_active_chats", "show_merged_cases"):
                     assert q.get(key) == (["true"] if API.expanded else None)
+                assert q["show_first_response_time"] == ["true"]
                 assert q["status"] == ["closed"] and q["labels[]"] == ["3"]
             items = [
                 dict(file_id=i, file_name=name, file_size=len(DATA[i]) if i != 3 else 2,
@@ -321,6 +322,8 @@ def check_invalid_fields(args, env, root):
         (API.profile_override, "type", ["private-value"]),
         (API.profile_override, "language_id", {"extra": "private-value"}),
         (API.message_override, "sent_via_rule", 2),
+        (API.message_override, "rating_comment", {"extra": "private-value"}),
+        (API.case_override, "first_response_speed", "1e2"),
         (API.message_override, "content", {"body": "private-value"}),
         (API.message_override, "content_html", ["private-value"]),
         (API.message_override, "created_at", "private-value"),
@@ -338,6 +341,12 @@ def check_invalid_fields(args, env, root):
             options = [*args, "--metadataOnly=1", "--dictionaries=0"]
         target[field] = value
         try:
+            if target is API.case_override or target is API.message_override:
+                preview = subprocess.run([*options, "--estimate=1"], env=dict(env, OMNIDESK_OUTPUT=str(output)),
+                                         capture_output=True, timeout=10)
+                assert preview.returncode and field.encode() in preview.stderr, preview
+                assert b"private-value" not in preview.stderr and not list(output.glob("????????????????"))
+                REQUESTS.clear()
             failed = subprocess.run(options,
                                     env=dict(env, OMNIDESK_OUTPUT=str(output)), capture_output=True, timeout=10)
         finally:
