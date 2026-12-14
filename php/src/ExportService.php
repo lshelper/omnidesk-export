@@ -652,6 +652,9 @@ final class ExportService
                 throw new RuntimeException("Message list changed case=$id page=$page. Resume to retry.");
             }
             foreach ($rows as $messageId => $row) {
+                if (array_key_exists('case_id', $row) && !$this->matchesId($row['case_id'], [(string)$id])) {
+                    throw new RuntimeException("Message case_id mismatch case=$id page=$page");
+                }
                 $seen[$messageId] = true;
                 $flag = $row['note'] ?? null;
                 if (!in_array($flag, [true, false, 1, 0, '1', '0', 'true', 'false'], true)) {

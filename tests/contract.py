@@ -42,6 +42,7 @@ class API(BaseHTTPRequestHandler):
     auth = AUTH
     fail_once = False
     invalid_text = None
+    message_case = 11
     block_zip = None
     timeout_once = False
     estimate = False
@@ -91,7 +92,7 @@ class API(BaseHTTPRequestHandler):
                 dict(file_id=i, file_name=name, file_size=len(DATA[i]) if i != 3 else 2,
                      mime_type="text/plain", url=f"https://{HOST if i == 1 else FILE_HOST}/files/{i}/a b#1?sig=private")
                 for i, name in enumerate(["note.txt", "run.exe", "wrong.txt"], 1)]
-            user = dict(message_id=1, note=False, user_id=6, created_at=DATE, attachments=items,
+            user = dict(case_id="10", message_id=1, note=False, user_id=6, created_at=DATE, attachments=items,
                         content_html="<p>Hi &amp; welcome</p><script>hidden</script><div>Line 2</div>"
                                      "<blockquote>First</blockquote><blockquote>Second</blockquote>"
                                      "<pre>3</pre><pre>4</pre><pre>\n  a\n\n    <code>b &amp; c</code><br>  d</pre>"
@@ -110,7 +111,7 @@ class API(BaseHTTPRequestHandler):
                 "labels.json": page("label", dict(label_id=3, label_title="Label")),
                 "languages.json": page("language", dict(language_id=1, title="English")),
                 "cases/10/messages.json": page("message", user, staff, note),
-                "cases/11/messages.json": page("message", dict(message_id=4, note=0, sent_via_rule=True)),
+                "cases/11/messages.json": page("message", dict(message_id=4, case_id=API.message_case, note=0, sent_via_rule=True)),
                 "cases/10/changelog.json": {"total_count": 1, "changelog": [event]},
                 "cases/11/changelog.json": {"total_count": 0, "changelog": []},
                 "users/6.json": {"user": dict(user_id=6, user_email="omit-me", user_full_name="User")},
@@ -312,6 +313,13 @@ def run(cmd, root, fmt):
             reject_resume(env)
             assert previous_tar.read_bytes() == saved_tar
             blob.write_bytes(payload)
+        API.message_case = 999
+        mismatch = subprocess.run(args, env=env, capture_output=True, timeout=30)
+        API.message_case = 11
+        assert mismatch.returncode and b"case_id mismatch" in mismatch.stderr, mismatch
+        assert REQUESTS == ["/api/cases/11/messages.json"], REQUESTS
+        assert not (job / "export.zip").exists() and (job / "state.json").read_bytes() == state
+        REQUESTS.clear()
         for invalid_text in (b"\xff", br"\ud800", br"\udfff"):
             API.invalid_text = invalid_text
             damaged = subprocess.run(args, env=env, capture_output=True, timeout=30)

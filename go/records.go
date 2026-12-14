@@ -219,6 +219,9 @@ func (j *job) messages(caseID string, estimate *attachmentEstimate, weight int) 
 	rows := j.all("cases/"+caseID+"/messages.json", "message", url.Values{"order": {"asc"}})
 	out := []object{}
 	for _, row := range rows {
+		if parent, present := row["case_id"]; present {
+			require(str(id(parent)) == caseID, "message case_id mismatch")
+		}
 		note := bit(row["note"])
 		if note == 1 && !j.on("notes") {
 			continue
