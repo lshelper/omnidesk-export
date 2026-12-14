@@ -156,30 +156,59 @@ func (j *job) attachmentURL(raw string) string {
 	return u.String()
 }
 
-func (j *job) download(caseID, messageID string, raw any) []object {
+type attachment struct {
+	id     int
+	size   int64
+	name   string
+	mime   any
+	target string
+}
+
+func (j *job) prepareAttachments(caseID, messageID string, raw any) []attachment {
 	previousStage := j.stage
-	out := []object{}
+	var out []attachment
 	seen := map[int]bool{}
 	if raw == nil {
 		return out
 	}
 	for _, value := range list(raw) {
 		item := obj(value)
-		n := id(item["file_id"])
+		n, valid := optionalFieldID(item, "file_id").(int)
+		require(valid && n > 0, "invalid attachment file_id")
 		require(!seen[n], "duplicate attachment")
 		seen[n] = true
 		j.stage = "attachment case=" + caseID + " message=" + messageID + " file=" + str(n)
-		size := int64(integer(item["file_size"]))
+		bytes, valid := optionalFieldID(item, "file_size").(int)
+		require(valid, "invalid attachment file_size")
+		size := int64(bytes)
 		require(size <= 077777777777, "attachment exceeds ustar size")
 		name, ok := item["file_name"].(string)
 		require(ok, "missing attachment name")
 		_, validMIME := item["mime_type"].(string)
 		require(item["mime_type"] == nil || validMIME, "invalid attachment mime_type")
-		j.space(size + 2048)
-		target := j.attachmentURL(str(item["url"]))
-		meta := object{"file_id": n, "file_name": name, "mime_type": item["mime_type"], "file_size": size, "path": nil}
-		base := caseID + "/" + messageID + "/" + str(n)
-		j.storeBlob(target, base, size, meta)
+		rawURL, ok := item["url"].(string)
+		require(ok, "invalid attachment URL")
+		out = append(out, attachment{
+			id: n, size: size, name: name, mime: item["mime_type"],
+			target: j.attachmentURL(rawURL),
+		})
+		j.stage = previousStage
+	}
+	return out
+}
+
+func (j *job) download(caseID, messageID string, items []attachment) []object {
+	previousStage := j.stage
+	out := make([]object, 0, len(items))
+	for _, item := range items {
+		j.stage = "attachment case=" + caseID + " message=" + messageID + " file=" + str(item.id)
+		j.space(item.size + 2048)
+		meta := object{
+			"file_id": item.id, "file_name": item.name, "mime_type": item.mime,
+			"file_size": item.size, "path": nil,
+		}
+		base := caseID + "/" + messageID + "/" + str(item.id)
+		j.storeBlob(item.target, base, item.size, meta)
 		// Preserve the file context on failure, but never carry it to the next item.
 		j.stage = previousStage
 		out = append(out, meta)

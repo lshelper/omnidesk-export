@@ -19,23 +19,48 @@ final class AttachmentArchive
         $this->log = $log;
     }
 
-    public function add(ExportClient $client, string $host, int $caseId, int $messageId, array $items): array
-    {
+    public static function prepare(
+        ExportClient $client,
+        string $host,
+        int $caseId,
+        int $messageId,
+        array $items,
+        ?ExportLog $log = null
+    ): array {
         $files = [];
         foreach ($items as $item) {
             $context = ['case' => $caseId, 'message' => $messageId];
-            $this->log->stage('attachment', $context);
-            $id = $this->number($item['file_id'] ?? null, 1);
-            $this->log->stage('attachment', $context + ['file' => $id]);
-            $size = $this->number($item['file_size'] ?? null, 0);
+            $log?->stage('attachment', $context);
+            $id = self::number($item['file_id'] ?? null, 1);
+            $log?->stage('attachment', $context + ['file' => $id]);
+            $size = self::number($item['file_size'] ?? null, 0);
             if (isset($files[$id]) || !is_string($item['url'] ?? null)
                 || !is_string($item['file_name'] ?? null) || !is_string($item['mime_type'] ?? '')) {
                 throw new RuntimeException("Invalid attachment case=$caseId message=$messageId");
             }
-            $path = "$caseId/$messageId/$id";
             if ($size > 077777777777) {
                 throw new RuntimeException('Attachment exceeds ustar size limit');
             }
+            $files[$id] = [
+                'file_name' => $item['file_name'],
+                'file_size' => $size,
+                'mime_type' => $item['mime_type'] ?? null,
+                'download' => $client->prepareDownload($item['url'], $host, $size),
+            ];
+        }
+
+        return $files;
+    }
+
+    public function add(ExportClient $client, string $host, int $caseId, int $messageId, array $items): array
+    {
+        $files = [];
+        $context = ['case' => $caseId, 'message' => $messageId];
+        $prepared = self::prepare($client, $host, $caseId, $messageId, $items, $this->log);
+        foreach ($prepared as $id => $item) {
+            $this->log->stage('attachment', $context + ['file' => $id]);
+            $path = "$caseId/$messageId/$id";
+            $size = $item['file_size'];
             $this->disk->beforeDownload($size);
             $files[$id] = [
                 'file_id' => $id,
@@ -44,7 +69,7 @@ final class AttachmentArchive
                 'mime_type' => $item['mime_type'] ?? null,
                 'path' => null,
             ];
-            $body = $client->download($item['url'], $host, $size);
+            $body = ($item['download'])();
             try {
                 $actual = $body->getMetadata('decoded_bytes') ?? $body->getSize();
                 if ($actual !== null && $actual !== $size) {
@@ -95,7 +120,7 @@ final class AttachmentArchive
         $this->write(str_repeat("\0", 1024));
     }
 
-    private function number($value, int $minimum): int
+    private static function number($value, int $minimum): int
     {
         if (!is_int($value) && !(is_string($value) && ctype_digit($value))) {
             throw new RuntimeException('Invalid attachment ID or size');

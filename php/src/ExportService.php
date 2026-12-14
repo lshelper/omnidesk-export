@@ -754,13 +754,15 @@ final class ExportService
                     if ($files !== null) {
                         $message['attachments'] = $files->attachments($this->client, $id, $messageId, $attachments);
                     } else {
-                        // An estimate only needs the declared sizes, never the signed URLs.
-                        foreach ($attachments as $item) {
-                            $bytes = $this->numericId($item['file_size'] ?? null, 'file_size', $id, 0);
-                            if ($bytes > 077777777777) {
-                                throw new RuntimeException('Attachment exceeds ustar size limit');
-                            }
-                            $message['attachmentSizes'][] = $bytes;
+                        $prepared = AttachmentArchive::prepare(
+                            $this->client,
+                            $options['host'],
+                            $id,
+                            $messageId,
+                            $attachments
+                        );
+                        foreach ($prepared as $item) {
+                            $message['attachmentSizes'][] = $item['file_size'];
                         }
                     }
                 }

@@ -242,13 +242,9 @@ type attachmentEstimate struct {
 	bytes int64
 }
 
-func (a *attachmentEstimate) add(raw any, weight int) {
-	if raw == nil {
-		return
-	}
-	for _, item := range list(raw) {
-		size := int64(integer(obj(item)["file_size"]))
-		require(size <= 077777777777, "attachment exceeds ustar size")
+func (a *attachmentEstimate) add(items []attachment, weight int) {
+	for _, item := range items {
+		size := item.size
 		require(size <= (math.MaxInt64-a.bytes)/int64(weight), "attachment estimate too large")
 		a.count += weight
 		a.bytes += size * int64(weight)
@@ -319,10 +315,12 @@ func (j *job) messages(caseID string, estimate *attachmentEstimate, weight int) 
 			}
 		}
 		if j.on("attachments") {
+			messageID := str(m["message_id"])
+			items := j.prepareAttachments(caseID, messageID, row["attachments"])
 			if estimate != nil {
-				estimate.add(row["attachments"], weight)
+				estimate.add(items, weight)
 			} else {
-				m["attachments"] = j.download(caseID, str(m["message_id"]), row["attachments"])
+				m["attachments"] = j.download(caseID, messageID, items)
 			}
 		}
 		out = append(out, m)

@@ -230,6 +230,11 @@ final class ExportClient
 
     public function download(string $url, string $host, int $size): StreamInterface
     {
+        return $this->prepareDownload($url, $host, $size)();
+    }
+
+    public function prepareDownload(string $url, string $host, int $size): \Closure
+    {
         if (!preg_match('~^https://([^/]+)/([^?]*)(.*)$~iD', $url, $parts)
             || strpos($url, '\\') !== false || preg_match('/[\x00-\x1f\x7f]/', $url)
             || strpbrk($parts[3], ' #') !== false) {
@@ -256,7 +261,7 @@ final class ExportClient
         $path = str_replace([' ', '#'], ['%20', '%23'], $parts[2]);
         $url = 'https://' . $parts[1] . '/' . $path . $parts[3];
 
-        return $this->request($url, 'attachment', $options, null, $size, $sameOrigin);
+        return fn(): StreamInterface => $this->request($url, 'attachment', $options, null, $size, $sameOrigin);
     }
 
     private function attachmentSink(int $size): StreamInterface

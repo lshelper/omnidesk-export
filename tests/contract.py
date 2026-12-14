@@ -328,12 +328,17 @@ def check_invalid_fields(args, env, root):
         (API.message_override, "content_html", ["private-value"]),
         (API.message_override, "created_at", "private-value"),
         (API.message_override, "sent_at", "private-value"),
+        (API.attachment_override, "file_id", "2"),
+        (API.attachment_override, "url", "https://untrusted.invalid/attachment/1?sig=private-value"),
+        (API.attachment_override, "file_name", ["private-value"]),
         (API.attachment_override, "mime_type", {"extra": "private-value"}),
     ]:
         output = root / field
         output.mkdir(mode=0o700)
         options = [*args, "--customFields=cf_1", "--includeSource=1", "--dictionaries=0"]
-        if field in ("mime_type", "created_at", "sent_at"):
+        attachment = target is API.attachment_override
+        expected = b"attachment" if attachment else field.encode()
+        if attachment or field in ("created_at", "sent_at"):
             options.append("--attachments=1")
         if target is API.profile_override:
             options.append("--includeClients=1")
@@ -341,19 +346,19 @@ def check_invalid_fields(args, env, root):
             options = [*args, "--metadataOnly=1", "--dictionaries=0"]
         target[field] = value
         try:
-            if target is API.case_override or target is API.message_override:
+            if target is not API.profile_override:
                 preview = subprocess.run([*options, "--estimate=1"], env=dict(env, OMNIDESK_OUTPUT=str(output)),
                                          capture_output=True, timeout=10)
-                assert preview.returncode and field.encode() in preview.stderr, preview
+                assert preview.returncode and expected in preview.stderr, preview
+                assert not any(path.startswith(("/files/", "/attachment/")) for path in REQUESTS)
                 assert b"private-value" not in preview.stderr and not list(output.glob("????????????????"))
                 REQUESTS.clear()
             failed = subprocess.run(options,
                                     env=dict(env, OMNIDESK_OUTPUT=str(output)), capture_output=True, timeout=10)
         finally:
             target.clear()
-        expected = b"attachment" if field == "mime_type" else field.encode()
         assert failed.returncode and expected in failed.stderr, failed
-        if field == "mime_type":
+        if attachment:
             assert not any(path.startswith(("/files/", "/attachment/")) for path in REQUESTS)
         job, = output.glob("????????????????")
         assert not (job / "export.zip").exists() and not (job / "manifest.json").exists()
