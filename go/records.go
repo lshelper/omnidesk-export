@@ -266,6 +266,8 @@ func (j *job) history(caseID string) []object {
 			require(total == data.total && len(result)+len(data.rows) <= total && (len(data.rows) > 0 || len(result) == total), "history count changed")
 			fingerprints := []string{}
 			for _, ev := range data.rows {
+				// Compare the same representation that is written to the archive.
+				normalizeIntegers(ev)
 				fingerprints = append(fingerprints, hash(encode(ev)))
 			}
 			digest := hash(encode(fingerprints))

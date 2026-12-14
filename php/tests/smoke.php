@@ -378,8 +378,21 @@ try {
     checkExport(!is_file("$job/export.zip") && !is_file("$job/manifest.json"), 'Unlisted file published');
     file_put_contents("$job/state.json", $original);
 
-    // Interrupted after the ZIP rename. Even a failed retry must release its space.
+    // The verified ZIP may be the only copy after interruption before manifest publication.
     copy("$dir/export.zip", "$job/export.zip");
+    $originalZipHash = hash_file('sha256', "$job/export.zip");
+    rename("$job/tickets.jsonl", "$job/saved.jsonl");
+    try {
+        exportMock([], $requests, $delays)->run($job, $options, $progress);
+        throw new LogicException('Existing ZIP reopened');
+    } catch (RuntimeException $error) {
+        checkExport($error->getMessage() === 'Export already complete', 'Existing ZIP guard');
+    }
+    checkExport(!$requests && hash_file('sha256', "$job/export.zip") === $originalZipHash, 'Lost verified ZIP');
+    rename("$job/saved.jsonl", "$job/tickets.jsonl");
+    unlink("$job/export.zip");
+
+    // With no published ZIP, an interrupted temporary package can be discarded.
     file_put_contents("$job/export.zip.tmp", 'partial');
     try {
         exportMock([], $requests, $delays)->run($job, $options, $progress, 60, 1000000);

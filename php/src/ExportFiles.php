@@ -41,6 +41,10 @@ final class ExportFiles
 
     private function initialize(string $directory, array $options): void
     {
+        // The archive may have been published just before the process stopped.
+        if (is_file("$directory/export.zip") || is_link("$directory/export.zip")) {
+            throw new RuntimeException('Export already complete');
+        }
         $this->state = [
             'indexVersion' => self::INDEX_VERSION,
             'attachmentPathVersion' => 2,
@@ -77,7 +81,7 @@ final class ExportFiles
             $this->log->saved($this->state);
             $this->log->event('RESTORE', $this->counts() + ['indexed' => $this->state['indexed'] ?? 0]);
             if (!empty($this->state['complete'])) {
-                // A crash between publishing the ZIP and its marker can leave a full second copy.
+                // Only discard temporary packaging files when no ZIP exists.
                 $this->log->stage('package');
                 (new ExportPackage($directory, $this->disk))->discardUnpublished();
                 $this->log->event('PACKAGE_REBUILD');

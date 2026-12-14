@@ -91,7 +91,8 @@ class API(BaseHTTPRequestHandler):
                 if q["page"] == ["2"]:
                     API.history_attempt += 1
                     if API.history_attempt == 1:
-                        event["value"] = {"list": [3, 4], "x": NESTED}
+                        # Same event, reordered keys and decimal strings for large IDs.
+                        event["value"] = {"list": [3, 4], "x": EXPECTED}
                     else:
                         event["value"] = "closed"
                 routes["cases/10/changelog.json"] = {"total_count": 2, "changelog": [event]}
@@ -204,6 +205,23 @@ def run(cmd, root, fmt):
             assert (job / "case-10").is_file()
             assert previous_output.read_bytes() == b"partial output"
             day.write_bytes(original)
+
+            # A previous TAR must survive a missing or corrupted checkpoint blob.
+            previous_tar = job / "attachments.tar"
+            with tarfile.open(previous_tar, "w") as tar:
+                info = tarfile.TarInfo("10/1/1.txt")
+                info.size = len(DATA[1])
+                tar.addfile(info, io.BytesIO(DATA[1]))
+            saved_tar = previous_tar.read_bytes()
+            blob = job / ("blob-" + hashlib.sha256(b"10/1/1.txt").hexdigest())
+            payload = blob.read_bytes()
+            blob.unlink()
+            reject_resume(env)
+            assert previous_tar.read_bytes() == saved_tar
+            blob.write_bytes(b"x" * len(payload))
+            reject_resume(env)
+            assert previous_tar.read_bytes() == saved_tar
+            blob.write_bytes(payload)
         env["OMNIDESK_API_KEY"] = "rotated-test-key"
         API.auth = "Basic " + base64.b64encode(b"agent@example.invalid:rotated-test-key").decode()
     result = subprocess.run(args, env=env, capture_output=True, timeout=30)
@@ -250,10 +268,13 @@ with tempfile.TemporaryDirectory() as tmp:
     HOST = "127.0.0.1:" + str(server.server_port)
     server.socket = tls.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    subprocess.run(["go", "build", "-o", work / "export", "."], cwd=ROOT / "go", check=True)
+    go_binary = os.getenv("OMNIDESK_TEST_GO_BIN")
+    if not go_binary:
+        go_binary = work / "export"
+        subprocess.run(["go", "build", "-o", go_binary, "."], cwd=ROOT / "go", check=True)
     for mode in ("estimate", "metadata", "jsonl", "csv"):
         php = run(["php", ROOT / "php/export.php"], work / ("php-" + mode), mode)
-        go = run([work / "export"], work / ("go-" + mode), mode)
+        go = run([go_binary], work / ("go-" + mode), mode)
         assert php == go, (php, go)
         print(mode, "OK")
     server.shutdown()

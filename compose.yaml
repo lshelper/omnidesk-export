@@ -1,0 +1,49 @@
+x-export: &export
+  user: "${EXPORT_UID:-1000}:${EXPORT_GID:-1000}"
+  environment:
+    - OMNIDESK_HOST
+    - OMNIDESK_EMAIL
+    - OMNIDESK_API_KEY
+    - OMNIDESK_ATTACHMENT_HOSTS
+  volumes:
+    - type: bind
+      source: ${OMNIDESK_OUTPUT:-./exports}
+      target: /exports
+      bind:
+        create_host_path: false
+  read_only: true
+  tmpfs:
+    - /tmp:mode=1777,noexec,nosuid,nodev
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  php:
+    <<: *export
+    build:
+      context: .
+      target: php
+  go:
+    <<: *export
+    build:
+      context: .
+      target: go
+  go-dev:
+    profiles: [tools]
+    build:
+      context: .
+      target: go-dev
+    network_mode: none
+  php-dev:
+    profiles: [tools]
+    build:
+      context: .
+      target: php-dev
+    network_mode: none
+  contract:
+    profiles: [tools]
+    build:
+      context: .
+      target: contract
+    network_mode: none

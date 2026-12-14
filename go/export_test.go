@@ -99,3 +99,28 @@ func TestHistoryBoundary(t *testing.T) {
 		t.Fatal("lost array order")
 	}
 }
+
+// Simulate corruption after the resume checks, while the replacement TAR is built.
+func TestFailedTarReplacement(t *testing.T) {
+	dir := t.TempDir()
+	j := job{config: config{root: dir, Format: "jsonl", Flags: map[string]bool{"attachments": true}}, dir: dir}
+	old := j.path("attachments.tar")
+	atomic(old, []byte("previous archive"))
+	path := "10/1/1.txt"
+	blob := j.path("blob-" + hash([]byte(path)))
+	atomic(blob, []byte("hello"))
+	attachment := object{"path": path, "file_id": 1, "file_size": 5, "_sha256": hash([]byte("hello"))}
+	message := object{"message_id": 1, "author": "user", "note": 0, "attachments": []any{attachment}}
+	ticket := object{"case_id": 10, "messages": []any{message}}
+	part := j.path("case-10")
+	savePart(part, ticket)
+	j.validateBlobs(ticket)
+	atomic(blob, []byte("other"))
+	expectFailure(t, "attachment integrity", func() {
+		j.writeRows([]string{part}, nil, map[string]int{})
+	})
+	b, err := os.ReadFile(old)
+	if err != nil || string(b) != "previous archive" || exists(j.path("attachments.tar.tmp")) {
+		t.Fatal("failed build replaced previous TAR or left temporary output")
+	}
+}

@@ -82,6 +82,27 @@ func writeCSV(w *csv.Writer, fields []string, r object) {
 	check(w.Write(line))
 }
 
+func (j *job) validateBlobs(ticket object) {
+	previousStage := j.stage
+	for _, raw := range list(ticket["messages"]) {
+		message := obj(raw)
+		for _, item := range list(message["attachments"]) {
+			a := obj(item)
+			if a["path"] == nil {
+				continue
+			}
+			j.stage = fmt.Sprintf("verify_attachment case=%d message=%d file=%d",
+				id(ticket["case_id"]), id(message["message_id"]), id(a["file_id"]))
+			blob := j.path("blob-" + hash([]byte(str(a["path"]))))
+			info, err := os.Lstat(blob)
+			require(err == nil && info.Mode().IsRegular(), "missing saved attachment")
+			require(info.Size() == int64(integer(a["file_size"])) && digest(blob) == a["_sha256"],
+				"corrupt saved attachment")
+		}
+	}
+	j.stage = previousStage
+}
+
 func (j *job) tarEntry(w *tar.Writer, a object) {
 	path := str(a["path"])
 	size := int64(integer(a["file_size"]))
@@ -147,10 +168,15 @@ func (j *job) writeRows(parts []string, d dictionaries, stats map[string]int) []
 		defer lines.Close()
 	}
 	var tw *tar.Writer
+	var tarFile *os.File
 	if j.on("attachments") {
-		f := create("attachments.tar")
-		defer f.Close()
-		tw = tar.NewWriter(f)
+		files = append(files, "attachments.tar")
+		var err error
+		tarFile, err = os.OpenFile(j.path("attachments.tar.tmp"), os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+		check(err)
+		defer os.Remove(tarFile.Name())
+		defer tarFile.Close()
+		tw = tar.NewWriter(tarFile)
 	}
 	for _, part := range parts {
 		var t object
@@ -199,6 +225,11 @@ func (j *job) writeRows(parts []string, d dictionaries, stats map[string]int) []
 	}
 	for _, file := range outputs {
 		check(file.Sync())
+	}
+	if tarFile != nil {
+		check(tarFile.Sync())
+		check(tarFile.Close())
+		check(os.Rename(tarFile.Name(), j.path("attachments.tar")))
 	}
 	return files
 }

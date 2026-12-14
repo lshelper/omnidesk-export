@@ -18,7 +18,7 @@ final class ExportPackage
 
     public function discardUnpublished(): void
     {
-        foreach (['export.zip', 'export.zip.tmp', 'manifest.json.tmp', 'readme.md.tmp', 'export.snapshot.log'] as $name) {
+        foreach (['export.zip.tmp', 'manifest.json.tmp', 'readme.md.tmp', 'export.snapshot.log'] as $name) {
             $path = $this->directory . '/' . $name;
             clearstatcache(true, $path);
             if (is_link($path) || (file_exists($path) && (!is_file($path) || !unlink($path)))) {
@@ -91,7 +91,7 @@ final class ExportPackage
             $this->disk->check($required);
             $this->create($temporary, $paths);
             $this->verify($temporary, $checksums);
-            if (!rename($temporary, $archive)) {
+            if (file_exists($archive) || is_link($archive) || !rename($temporary, $archive)) {
                 throw new RuntimeException('Cannot publish export.zip');
             }
             if (!rename("$marker.tmp", $marker)) {

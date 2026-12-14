@@ -192,6 +192,8 @@ func (j *job) collect(parts []string, days []dayCheckpoint, d dictionaries) {
 				savePart(path, t)
 				added++
 				require(loadPart(path, &full), "missing saved case")
+			} else if j.on("attachments") {
+				j.validateBlobs(full)
 			}
 			require(str(full["case_id"]) == str(t["case_id"]), "case checkpoint mismatch")
 			if j.on("dictionaries") {
@@ -230,10 +232,12 @@ func (j *job) export() {
 		require(!previous.Complete, "export already complete")
 		state = previous
 		j.event("INFO", "RESTORE")
-		// A temporary ZIP is never published. Keep data files until all
+		// Temporary archives are never published. Keep data files until all
 		// saved days and tickets have passed validation.
-		if err := os.Remove(j.path("export.zip.tmp")); err != nil && !os.IsNotExist(err) {
-			check(err)
+		for _, name := range []string{"export.zip.tmp", "attachments.tar.tmp"} {
+			if err := os.Remove(j.path(name)); err != nil && !os.IsNotExist(err) {
+				check(err)
+			}
 		}
 	} else {
 		atomic(statePath, encode(state))
@@ -247,7 +251,7 @@ func (j *job) export() {
 		missing = j.loadDict(d)
 	}
 	if j.resume != "" {
-		for _, name := range strings.Fields("attachments.tar tickets.csv messages.csv tickets.jsonl dictionaries.json readme.md export.snapshot.log") {
+		for _, name := range strings.Fields("tickets.csv messages.csv tickets.jsonl dictionaries.json readme.md export.snapshot.log") {
 			if err := os.Remove(j.path(name)); err != nil && !os.IsNotExist(err) {
 				check(err)
 			}
