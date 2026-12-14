@@ -13,7 +13,7 @@ func (j *job) readme(stats map[string]int) string {
 	var b strings.Builder
 	b.WriteString("# Обращения Omnidesk\n\n")
 	b.WriteString("Источник данных — [Омнидеск (omnidesk.ru)](https://omnidesk.ru/), сервис поддержки и общения с клиентами. [Документация API](https://omnidesk.ru/api/introduction/intro).\n\n")
-	fmt.Fprintf(&b, "Схема 1.5. Период создания с %s по %s включительно (UTC). Переписка может выходить за границы периода. Ограничьте доступ к файлам.\n\n", j.From, j.To)
+	fmt.Fprintf(&b, "Схема 1.6. Период создания с %s по %s включительно (UTC). Переписка может выходить за границы периода. Ограничьте доступ к файлам.\n\n", j.From, j.To)
 	fmt.Fprintf(&b, "Обращений — %d. Сообщений — %d. Заметок — %d. Файлов — %d. Пропущено вложений — %d.\n\n", stats["tickets"], stats["messages"], stats["notes"], stats["attachments"], stats["attachments_skipped"])
 	fmt.Fprintf(&b, "Фильтры и настройки\n\n    %s\n\n## Файлы и связи\n\n", encode(j.filters()))
 	if j.Format == "csv" {
@@ -47,7 +47,7 @@ func (j *job) readme(stats map[string]int) string {
 	if j.Custom != "" {
 		fmt.Fprintf(&b, "| custom_fields | Выбранные поля %s. |\n", j.Custom)
 	}
-	b.WriteString("\n## Сообщения\n\nПара case_id и message_id определяет сообщение. created_at — время создания, sent_at — время отправки по данным Омнидеска (пусто, если не указано), content — текст, note — внутренняя заметка (1). author — user, staff, automation или unknown. user_id и staff_id относятся к автору.\n")
+	b.WriteString("\n## Сообщения\n\nПара case_id и message_id определяет сообщение. created_at — время создания, sent_at — время отправки по данным Омнидеска (пусто, если не указано), content — текст, note — внутренняя заметка (1). author — user, staff, automation или unknown. user_id и staff_id относятся к автору. Оценка сообщения хранится отдельно от оценки обращения. Поля rating (low, middle, high), rating_comment и rated_staff_id относятся к конкретному сообщению. В режиме metadataOnly комментарии скрыты на обоих уровнях.\n")
 	if j.on("includeHtml") {
 		b.WriteString("content_html — исходная разметка, не открывайте её как страницу.\n")
 	}

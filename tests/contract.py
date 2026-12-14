@@ -105,6 +105,7 @@ class API(BaseHTTPRequestHandler):
                                      "<pre>3</pre><pre>4</pre><pre>\n  a\n\n    <code>b &amp; c</code><br>  d</pre>"
                                      "<section>End</section>")
             staff = dict(message_id=2, note=False, staff_id=8, content="Reply", sent_at=SENT,
+                         rating="middle", rating_comment="Message feedback", rated_staff_id=9,
                          created_at=DATE.replace("00:00:00", "00:02:00"))
             note = dict(message_id=3, note=True, staff_id=8, content="internal")
             if API.estimate:
@@ -114,6 +115,7 @@ class API(BaseHTTPRequestHandler):
                 "cases.json": page("case", CASE, dict(CASE, case_id=11, case_number="011")),
                 "groups.json": page("group", dict(group_id=4, group_title="Support")),
                 "staff.json": page("staff", dict(staff_id=7, staff_full_name="Agent"),
+                                   dict(staff_id=9, staff_full_name="Reviewer"),
                                    dict(staff_id=8, staff_full_name="omit-me@example.invalid")),
                 "labels.json": page("label", dict(label_id=3, label_title="Label")),
                 "languages.json": page("language", dict(language_id=1, title="English")),
@@ -157,8 +159,8 @@ def inspect(folder, fmt):
         assert not z.testzip()
         m = json.loads(z.read("manifest.json"))
         assert set(z.namelist()) == set(m["files"]) | {"manifest.json"}
-        assert m["schema_version"] == "1.5"
-        assert b"sent_at" in z.read("readme.md") and b"1.5" in z.read("readme.md")
+        assert m["schema_version"] == "1.6"
+        assert b"sent_at" in z.read("readme.md") and b"1.6" in z.read("readme.md")
         for name in m["files"]:
             data = z.read(name)
             assert hashlib.sha256(data).hexdigest() == m["sha256"][name]
@@ -170,11 +172,16 @@ def inspect(folder, fmt):
         assert "2025-01-01" in z.read("readme.md").decode()
         if fmt == "metadata":
             assert "dictionaries.json" not in z.namelist()
+            assert b"Message feedback" not in z.read("tickets.jsonl")
             assert b"Subject" not in z.read("tickets.jsonl")
             rows = [json.loads(v) for v in z.read("tickets.jsonl").splitlines()]
             assert rows[0]["messages"][1]["sent_at"] == SENT
             assert rows[0]["first_staff_reply_seconds"] == 1920
+            message = rows[0]["messages"][1]
+            assert message["rating_comment"] is None and message["rating"] == "middle" and message["rated_staff_id"] == 9
             return rows
+        dictionaries = json.loads(z.read("dictionaries.json"))
+        assert dictionaries["staff"]["9"]["name"] == "Reviewer" and dictionaries["ratings"]["middle"]
         assert API.history_attempt == 2 and b"HISTORY_RETRY" in z.read("export.snapshot.log")
         assert m["statistics"]["attachments_skipped"] == 1
         with tarfile.open(fileobj=io.BytesIO(z.read("attachments.tar"))) as tar:
@@ -201,6 +208,9 @@ def inspect(folder, fmt):
             assert rows[1]["first_staff_reply_seconds"] == "1920"
             assert rows[4]["sent_at"] == "" and rows[5]["sent_at"] == SENT
             assert rows[1]["subject"] == "'=Subject"
+        message = rows[0]["messages"][1] if fmt == "jsonl" else rows[5]
+        assert message["rating_comment"] == "Message feedback"
+        assert message["rating"] == "middle" and str(message["rated_staff_id"]) == "9"
         for ticket in (rows[:2] if fmt == "jsonl" else rows[1:3]):
             assert ticket["custom_fields"] == {"cf_1": EXPECTED}, ticket["custom_fields"]
             if str(ticket["case_id"]) == "10":
@@ -293,9 +303,9 @@ def run(cmd, root, fmt):
         journal = (job / "export.log").read_bytes()
         legacy = json.loads(state)
         if root.name.startswith("go-"):
-            legacy["go_v2"] = legacy.pop("go_v3")
+            legacy["go_v3"] = legacy.pop("go_v4")
         else:
-            legacy["indexVersion"] = 9
+            legacy["indexVersion"] = 10
         (job / "state.json").write_text(json.dumps(legacy))
         old = subprocess.run(args, env=env, capture_output=True, timeout=30)
         assert old.returncode and b"incompatible" in old.stderr.lower() and not REQUESTS, old

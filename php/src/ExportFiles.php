@@ -6,7 +6,7 @@ use RuntimeException;
 
 final class ExportFiles
 {
-    private const INDEX_VERSION = 10;
+    private const INDEX_VERSION = 11;
 
     private $dir;
     private $log;
@@ -70,6 +70,7 @@ final class ExportFiles
             'automation_messages' => 0,
             'unknown_messages' => 0,
             'messageStaff' => [],
+            'messageRatings' => [],
             'notes' => 0,
             'attachmentCount' => 0,
             'position' => 0,
@@ -243,10 +244,11 @@ final class ExportFiles
         return $data;
     }
 
-    public function completeStaff(array $data, ExportClient $client, callable $progress): array
+    public function completeMessageDictionaries(array $data, ExportClient $client, callable $progress): array
     {
         $missing = array_diff_key($this->state['messageStaff'], $data['staff'] ?? []);
-        if (!$missing) {
+        $ratings = array_diff_key($this->state['messageRatings'], $data['ratings'] ?? []);
+        if (!$missing && !$ratings) {
             return $data;
         }
 
@@ -254,8 +256,12 @@ final class ExportFiles
         foreach (array_keys($missing) as $id) {
             $builder->collectStaff($id);
         }
+        foreach (array_keys($ratings) as $code) {
+            $builder->collectRating($code);
+        }
         $extra = $builder->load($client, $progress, $this->log);
         $data['staff'] += $extra['staff'];
+        $data['ratings'] += $extra['ratings'];
         $this->verifiedDictionaryJson();
         $sections = array_map(static function (array $entries): object {
             return (object)$entries;
@@ -271,7 +277,9 @@ final class ExportFiles
         $this->state['dictionaryHash'] = $this->state['nextDictionaryHash'];
         unset($this->state['nextDictionaryHash']);
         $this->save();
-        $this->log->event('STAFF_ADDED', ['count' => count($missing)]);
+        if ($missing) {
+            $this->log->event('STAFF_ADDED', ['count' => count($missing)]);
+        }
 
         return $data;
     }
@@ -303,7 +311,10 @@ final class ExportFiles
                 'case_number', 'closed_at', 'labels', 'priority', 'rating', 'staff_id', 'first_response_speed',
                 'user_id', 'rated_staff_id', 'rating_comment', 'updated_at', 'language_id', 'deleted', 'spam',
             ],
-            'messages.csv' => ['case_id', 'message_id', 'created_at', 'sent_at', 'author', 'note', 'content', 'staff_id', 'user_id'],
+            'messages.csv' => [
+                'case_id', 'message_id', 'created_at', 'sent_at', 'author', 'note', 'content', 'staff_id', 'user_id',
+                'rating', 'rating_comment', 'rated_staff_id',
+            ],
         ] : ['tickets.jsonl' => []];
         if ($this->format === 'csv') {
             $options = $this->state['options'];
@@ -449,8 +460,15 @@ final class ExportFiles
         $this->state['done']++;
         $this->state['messages'] += count($messages);
         foreach ($messages as $message) {
-            if ($message['staff_id'] && $this->state['options']['dictionaries']) {
-                $this->state['messageStaff'][$message['staff_id']] = true;
+            if ($this->state['options']['dictionaries']) {
+                foreach (['staff_id', 'rated_staff_id'] as $field) {
+                    if (!empty($message[$field])) {
+                        $this->state['messageStaff'][$message[$field]] = true;
+                    }
+                }
+                if (isset($message['rating'])) {
+                    $this->state['messageRatings'][$message['rating']] = true;
+                }
             }
             $this->state[$message['author'] . '_messages']++;
             $this->state['notes'] += $message['note'];
@@ -556,7 +574,7 @@ final class ExportFiles
         $this->log->event('PACKAGE_START');
         $package = new ExportPackage($this->dir, $this->disk);
         $entryCount = $package->publish([
-            'schema_version' => '1.5',
+            'schema_version' => '1.6',
             'exported_at' => gmdate('Y-m-d\TH:i:s\Z'),
             'source' => 'omnidesk',
             'format' => $this->format,

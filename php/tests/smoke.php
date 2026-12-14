@@ -125,7 +125,7 @@ function checkPackage(string $directory): string
         $json = $zip->getFromName('manifest.json');
         checkExport($json === file_get_contents("$directory/manifest.json"), 'Different packaged manifest');
         $manifest = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
-        checkExport($manifest['schema_version'] === '1.5', 'Wrong package schema');
+        checkExport($manifest['schema_version'] === '1.6', 'Wrong package schema');
         checkExport($zip->numFiles === count($manifest['files']) + 1, 'Unexpected package entries');
         $log = file_get_contents("$directory/export.log");
         checkExport(strpos($log, " PACKAGE_READY files={$zip->numFiles} sha256=ok") !== false, 'ZIP entry count');

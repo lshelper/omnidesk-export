@@ -14,7 +14,7 @@ import (
 )
 
 const ticketKeys = "case_id created_at channel group_id status subject case_number closed_at labels priority rating staff_id first_response_speed user_id rated_staff_id rating_comment updated_at language_id deleted spam"
-const messageKeys = "case_id message_id created_at sent_at author note content staff_id user_id"
+const messageKeys = "case_id message_id created_at sent_at author note content staff_id user_id rating rating_comment rated_staff_id"
 const nameKeys = "language_name rated_staff_name group_name channel_name label_names staff_name status_name priority_name rating_name"
 
 func parseTime(v any) (time.Time, bool) {
@@ -28,6 +28,19 @@ func pick(o object, fields string) object {
 		r[k] = o[k]
 	}
 	return r
+}
+
+func (j *job) normalizeRating(t object) {
+	t["rating"] = opt(t["rating"])
+	require(t["rating"] == nil || slices.Contains(strings.Fields("low middle high"), str(t["rating"])), "invalid rating")
+	t["rating_comment"] = opt(t["rating_comment"])
+	if j.on("metadataOnly") {
+		t["rating_comment"] = nil
+	}
+	if v := t["rating_comment"]; v != nil {
+		_, ok := v.(string)
+		require(ok, "invalid rating comment")
+	}
 }
 
 func (j *job) ticket(row object, from, to int64) object {
@@ -54,16 +67,12 @@ func (j *job) ticket(row object, from, to int64) object {
 	}
 	require(matches, "label filter mismatch")
 	t["labels"] = labels
-	for _, k := range strings.Fields("case_number closed_at priority rating first_response_speed rating_comment updated_at") {
+	for _, k := range strings.Fields("case_number closed_at priority first_response_speed updated_at") {
 		t[k] = opt(t[k])
 	}
 	if v := t["case_number"]; v != nil {
 		text, ok := v.(string)
 		require(ok && strings.TrimSpace(text) != "" && !match("[[:cntrl:]]", text), "invalid case number")
-	}
-	if v := t["rating_comment"]; v != nil && !j.on("metadataOnly") {
-		_, ok := v.(string)
-		require(ok, "invalid rating comment")
 	}
 	for _, k := range []string{"closed_at", "updated_at"} {
 		if t[k] != nil {
@@ -72,7 +81,7 @@ func (j *job) ticket(row object, from, to int64) object {
 		}
 	}
 	require(t["priority"] == nil || slices.Contains(strings.Fields("low normal high critical"), str(t["priority"])), "invalid priority")
-	require(t["rating"] == nil || slices.Contains(strings.Fields("low middle high"), str(t["rating"])), "invalid rating")
+	j.normalizeRating(t)
 	for _, k := range strings.Fields("staff_id user_id rated_staff_id language_id") {
 		t[k] = optionalID(t[k])
 	}
@@ -88,7 +97,6 @@ func (j *job) ticket(row object, from, to int64) object {
 	}
 	if j.on("metadataOnly") {
 		t["subject"] = ""
-		t["rating_comment"] = nil
 	}
 	if j.on("includeSource") {
 		t["channel_source"] = opt(row["channel_source"])
@@ -251,6 +259,10 @@ func (j *job) messages(caseID string, estimate *attachmentEstimate, weight int) 
 			"author":     author,
 			"content":    "",
 		}
+		m["rating"] = row["rating"]
+		m["rating_comment"] = row["rating_comment"]
+		m["rated_staff_id"] = optionalID(row["rated_staff_id"])
+		j.normalizeRating(m)
 		if estimate != nil {
 			if j.on("attachments") {
 				estimate.add(row["attachments"], weight)

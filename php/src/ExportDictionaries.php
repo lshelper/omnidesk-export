@@ -84,6 +84,11 @@ final class ExportDictionaries
         }
     }
 
+    public function collectRating(string $code): void
+    {
+        $this->data['ratings'][$code] = self::VALUES['ratings'][$code] ?? null;
+    }
+
     public function collectStaff(?int $id): void
     {
         if ($id) {

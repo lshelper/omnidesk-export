@@ -118,6 +118,7 @@ final class ExportReadme
         $lines[] = '';
         $lines[] = '## Поля сообщения';
         $lines[] = '';
+        $lines[] = '- Оценка сообщения хранится отдельно от оценки обращения. Поля rating (low, middle, high), rating_comment и rated_staff_id относятся к конкретному сообщению. В режиме metadataOnly комментарии скрыты на обоих уровнях.';
         $lines[] = '- `message_id` — ID сообщения, `created_at` — время создания, `sent_at` — время отправки по данным Омнидеска (пусто, если не указано), `content` — текст.';
         $lines[] = '- `author` — тип автора (`user` — клиент, `staff` — сотрудник, `automation` — правило, `unknown` — неизвестен). `user_id` и `staff_id` относятся к автору этого сообщения.';
         if ($filters['include_html']) {

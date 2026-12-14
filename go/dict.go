@@ -75,7 +75,10 @@ func (d dictionaries) collect(t object) {
 		d.add("labels", label)
 	}
 	for _, m := range list(t["messages"]) {
-		d.add("staff", obj(m)["staff_id"])
+		message := obj(m)
+		d.add("staff", message["staff_id"])
+		d.add("staff", message["rated_staff_id"])
+		d.add("ratings", message["rating"])
 	}
 }
 

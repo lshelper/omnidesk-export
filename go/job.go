@@ -159,7 +159,7 @@ type dayCheckpoint struct {
 type exportState struct {
 	DictionaryHash string          `json:"dictionaries_sha256,omitempty"`
 	Complete       bool            `json:"complete"`
-	Signature      string          `json:"go_v3"`
+	Signature      string          `json:"go_v4"`
 	Days           []dayCheckpoint `json:"days"`
 }
 

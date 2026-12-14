@@ -275,7 +275,7 @@ func (j *job) packageFiles(parts []string, d dictionaries, missing map[string][]
 		require(sums["dictionaries.json"] == dictionaryHash, "dictionary changed during packaging")
 	}
 	manifest := object{
-		"schema_version": "1.5",
+		"schema_version": "1.6",
 		"exported_at":    time.Now().UTC().Format(time.RFC3339),
 		"source":         "omnidesk",
 		"format":         j.Format,

@@ -89,7 +89,7 @@ final class ExportService
                 $progress($files->summary($this->client));
             }
             $log->stage('dictionaries');
-            $data = $files->completeStaff($data, $this->client, $progress);
+            $data = $files->completeMessageDictionaries($data, $this->client, $progress);
             $unresolved = ExportDictionaries::unresolved($data);
             foreach ($unresolved as $section => $ids) {
                 $log->event('UNRESOLVED', ['section' => $section, 'count' => count($ids)], 'WARN');
@@ -340,10 +340,7 @@ final class ExportService
         if (!in_array($priority, [null, 'low', 'normal', 'high', 'critical'], true)) {
             throw new RuntimeException("Invalid priority case=$id");
         }
-        $rating = $this->optionalValue($case, 'rating');
-        if (!in_array($rating, [null, 'low', 'middle', 'high'], true)) {
-            throw new RuntimeException("Invalid rating case=$id");
-        }
+        [$rating, $comment] = $this->rating($case, $id, $metadataOnly);
         $updated = $this->optionalValue($case, 'updated_at');
         if ($updated !== null && !self::parseDate($updated)) {
             throw new RuntimeException("Invalid updated_at case=$id");
@@ -353,11 +350,6 @@ final class ExportService
                 throw new RuntimeException("Invalid $field case=$id");
             }
         }
-        $comment = $metadataOnly ? null : $this->optionalValue($case, 'rating_comment');
-        if ($comment !== null && !is_string($comment)) {
-            throw new RuntimeException("Invalid rating_comment case=$id");
-        }
-
         $ticket = [
             'case_id' => $id,
             'created_at' => $case['created_at'] ?? '',
@@ -395,6 +387,20 @@ final class ExportService
         }
 
         return $ticket;
+    }
+
+    private function rating(array $case, int $id, bool $metadataOnly): array
+    {
+        $rating = $this->optionalValue($case, 'rating');
+        if (!in_array($rating, [null, 'low', 'middle', 'high'], true)) {
+            throw new RuntimeException("Invalid rating case=$id");
+        }
+        $comment = $metadataOnly ? null : $this->optionalValue($case, 'rating_comment');
+        if ($comment !== null && !is_string($comment)) {
+            throw new RuntimeException("Invalid rating_comment case=$id");
+        }
+
+        return [$rating, $comment];
     }
 
     private function participantId(array $row, string $field, int $caseId): ?int
@@ -693,6 +699,7 @@ final class ExportService
                 if ($sent !== null && !self::parseDate($sent)) {
                     throw new RuntimeException("Invalid sent_at case=$id message=$messageId");
                 }
+                [$rating, $comment] = $this->rating($row, $id, $options['metadataOnly']);
                 $message = [
                     'message_id' => $messageId,
                     'created_at' => $row['created_at'] ?? '',
@@ -702,6 +709,9 @@ final class ExportService
                     'content' => $options['metadataOnly'] ? '' : $this->text($row),
                     'staff_id' => $staffId,
                     'user_id' => $userId,
+                    'rating' => $rating,
+                    'rating_comment' => $comment,
+                    'rated_staff_id' => $this->participantId($row, 'rated_staff_id', $id),
                 ];
                 if (!empty($options['includeHtml']) && !$options['metadataOnly']) {
                     $message['content_html'] = $row['content_html'] ?? '';
