@@ -162,6 +162,10 @@ func parse() config {
 		}
 		k, v, ok := strings.Cut(a, "=")
 		require(ok && strings.HasPrefix(k, "--") && v != "" && !seen[k], "use unique --name=value options")
+		// flag.IntVar accepts base prefixes and octal numbers by default.
+		if k == "--minFreeGb" || k == "--logInterval" {
+			require(match("^[1-9][0-9]*$", v), "expected a positive decimal integer without leading zeros")
+		}
 		seen[k] = true
 	}
 	flag.Parse()

@@ -175,6 +175,11 @@ def run(cmd, root, fmt):
                NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
     args = [*cmd, "--from=2025-01-01", "--to=2025-01-01", "--status=closed", "--labels=3",
             "--rpm=100%", "--minFreeGb=1"]
+    if fmt == "estimate":
+        base = [a for a in args if not str(a).startswith("--minFreeGb=")]
+        for flag in ("--logInterval=010", "--logInterval=0x10", "--minFreeGb=05", "--minFreeGb=0x1"):
+            invalid = subprocess.run([*base, flag, "--estimate=1"], env=env, capture_output=True, timeout=10)
+            assert invalid.returncode and not REQUESTS, invalid
     API.timeout_once = fmt == "metadata"
     if fmt == "metadata":
         args += ["--metadataOnly=1", "--dictionaries=0"]
