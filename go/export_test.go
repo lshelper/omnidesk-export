@@ -140,6 +140,19 @@ func TestTicketScope(t *testing.T) {
 	expectFailure(t, "ticket content", func() { j.loadTicket(path, &record) })
 }
 
+func TestAttachmentAlias(t *testing.T) {
+	const host = "team.example.invalid"
+	j := job{config: config{Host: host, attachmentAliases: attachmentAliases("faq.invalid="+host, host)}}
+	const tail = "/attachment/a%20b?sig=a%2Bb"
+	if j.attachmentURL("https://FAQ.invalid:443"+tail) != "https://"+host+tail {
+		t.Fatal("mapped URL lost path or query")
+	}
+	for _, path := range []string{"/api/users", "/attachment/", "/attachment/../api", "/attachment/%2e%2e%2fapi", "/attachment/%5cfile"} {
+		expectFailure(t, "attachment", func() { j.attachmentURL("https://faq.invalid" + path) })
+	}
+	expectFailure(t, "attachment", func() { j.attachmentURL("https://faq.invalid:8443" + tail) })
+}
+
 func TestAttachmentPolicy(t *testing.T) {
 	j := job{config: config{hosts: map[string]bool{"files.example.invalid": true}}}
 	for _, u := range []string{"http://files.example.invalid/file", "https://files.example.invalid.other/file", "https://files.example.invalid@other/file", "https://user@files.example.invalid/file", "https://files.example.invalid:9999/x"} {

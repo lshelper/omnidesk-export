@@ -147,7 +147,13 @@ final class ExportCommand
                 'timeout' => 120,
                 'connect_timeout' => 10,
             ]);
-            $service = new ExportService(new ExportClient($http, $rpm, null, $hosts));
+            $service = new ExportService(new ExportClient(
+                $http,
+                $rpm,
+                null,
+                $hosts,
+                ExportClient::attachmentAliases((string)getenv('OMNIDESK_ATTACHMENT_HOST_MAP'), $host)
+            ));
             $options = [
                 'host' => $host,
                 'accountHash' => hash('sha256', $host . "\0" . $email),

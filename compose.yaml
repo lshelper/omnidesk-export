@@ -5,6 +5,7 @@ x-export: &export
     - OMNIDESK_EMAIL
     - OMNIDESK_API_KEY
     - OMNIDESK_ATTACHMENT_HOSTS
+    - OMNIDESK_ATTACHMENT_HOST_MAP
   volumes:
     - type: bind
       source: ${OMNIDESK_OUTPUT:-./exports}

@@ -125,7 +125,7 @@ type config struct {
 	Flags                                                          map[string]bool
 	root, resume, rpm, email, key                                  string
 	reserve, interval                                              int
-	hosts                                                          map[string]bool
+	hosts, attachmentAliases                                       map[string]bool
 }
 
 func (c config) on(k string) bool { return c.Flags[k] }
@@ -185,6 +185,7 @@ func parse() config {
 		require(match("^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?$", h), "invalid hostname")
 		c.hosts[h] = true
 	}
+	c.attachmentAliases = attachmentAliases(os.Getenv("OMNIDESK_ATTACHMENT_HOST_MAP"), c.Host)
 	c.root = os.Getenv("OMNIDESK_OUTPUT")
 	if c.root == "" {
 		c.root = "exports"

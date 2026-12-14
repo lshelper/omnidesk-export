@@ -93,12 +93,33 @@ func sameAccountOrigin(host, account string) bool {
 	return strings.EqualFold(strings.TrimSuffix(host, ":443"), strings.TrimSuffix(account, ":443"))
 }
 
+func attachmentAliases(raw, account string) map[string]bool {
+	aliases := map[string]bool{}
+	if raw == "" {
+		return aliases
+	}
+	for _, entry := range strings.Split(strings.ToLower(raw), ",") {
+		source, target, ok := strings.Cut(entry, "=")
+		require(ok && match("^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?$", source) &&
+			sameAccountOrigin(target, account) && !sameAccountOrigin(source, account), "invalid OMNIDESK_ATTACHMENT_HOST_MAP")
+		aliases[strings.TrimSuffix(source, ":443")] = true
+	}
+	return aliases
+}
+
 func (j *job) attachmentURL(raw string) string {
 	path, query, has := strings.Cut(raw, "?")
 	require(!strings.ContainsAny(raw, "\\\r\n\t") && !strings.ContainsAny(query, " #"), "invalid attachment URL")
 	u, e := url.Parse(strings.NewReplacer("#", "%23", " ", "%20").Replace(path))
 	require(e == nil && u.Scheme == "https" && u.User == nil && u.Path != "", "invalid attachment URL")
-	require(sameAccountOrigin(u.Host, j.Host) || j.hosts[strings.ToLower(u.Host)], "unexpected attachment host")
+	if j.attachmentAliases[strings.TrimSuffix(strings.ToLower(u.Host), ":443")] {
+		// Only the account may receive credentials. Never forward arbitrary API paths.
+		require(strings.HasPrefix(u.EscapedPath(), "/attachment/") && len(u.Path) > len("/attachment/") &&
+			!match("(^|/)[.]{1,2}(/|$)", u.Path) && !strings.ContainsAny(u.Path, "\\\x00\r\n"), "invalid mapped attachment path")
+		u.Host = j.Host
+	} else {
+		require(sameAccountOrigin(u.Host, j.Host) || j.hosts[strings.ToLower(u.Host)], "unexpected attachment host")
+	}
 	if has {
 		u.RawQuery = query
 	}

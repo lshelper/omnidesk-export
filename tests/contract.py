@@ -95,7 +95,7 @@ class API(BaseHTTPRequestHandler):
             API.timeout_once = False
             self.send_error(408)
             return
-        if path.startswith("/files/"):
+        if path.startswith(("/files/", "/attachment/")):
             assert self.path.endswith("a%20b%231?sig=private")
             data = DATA[int(path.split("/")[2])]
         else:
@@ -106,7 +106,7 @@ class API(BaseHTTPRequestHandler):
                 assert q["status"] == ["closed"] and q["labels[]"] == ["3"]
             items = [
                 dict(file_id=i, file_name=name, file_size=len(DATA[i]) if i != 3 else 2,
-                     mime_type="text/plain", url=f"https://{HOST if i == 1 else FILE_HOST}/files/{i}/a b#1?sig=private")
+                     mime_type="text/plain", url=f"https://{'faq.invalid' if i == 1 else FILE_HOST}/{'attachment' if i == 1 else 'files'}/{i}/a b#1?sig=private")
                 for i, name in enumerate(["note.txt", "run.exe", "wrong.txt"], 1)]
             items[0].update(API.attachment_override)
             user = dict(case_id="10", message_id=1, note=False, user_id=6, created_at=DATE, attachments=items,
@@ -162,7 +162,7 @@ class API(BaseHTTPRequestHandler):
             self.send_header("api_calls_left", "0")
         else:
             self.send_header("rate_limit_per_minute", "1500")
-            if API.quota_test and path.startswith("/files/1/"):
+            if API.quota_test and path.startswith("/attachment/1/"):
                 API.resume_at = time.monotonic() + 0.95
                 self.send_header("api_calls_left", "0")
                 self.send_header("retry_after", "1")
@@ -277,13 +277,13 @@ def check_invalid_fields(args, env, root):
         expected = b"attachment" if field == "mime_type" else field.encode()
         assert failed.returncode and expected in failed.stderr, failed
         if field == "mime_type":
-            assert not any(path.startswith("/files/") for path in REQUESTS)
+            assert not any(path.startswith(("/files/", "/attachment/")) for path in REQUESTS)
         job, = output.glob("????????????????")
         assert not (job / "export.zip").exists() and not (job / "manifest.json").exists()
         log = (job / "export.log").read_bytes()
         assert b"private-value" not in failed.stderr + log
         if field in ("created_at", "sent_at"):
-            assert any(path.startswith("/files/") for path in REQUESTS)
+            assert any(path.startswith(("/files/", "/attachment/")) for path in REQUESTS)
             error, = [line for line in log.splitlines() if b"EXPORT_FAILED" in line]
             assert b"stage=messages" in error and b"file=" not in error, error
             for data in (failed.stderr, error):
@@ -298,7 +298,8 @@ def run(cmd, root, fmt):
     REQUESTS.clear()
     root.mkdir(mode=0o700)
     env = dict(os.environ, OMNIDESK_OUTPUT=str(root), OMNIDESK_HOST=HOST, OMNIDESK_API_KEY="test-only",
-               OMNIDESK_EMAIL="agent@example.invalid", OMNIDESK_ATTACHMENT_HOSTS=FILE_HOST, SSL_CERT_FILE=str(CERT),
+               OMNIDESK_EMAIL="agent@example.invalid", OMNIDESK_ATTACHMENT_HOSTS=FILE_HOST,
+               OMNIDESK_ATTACHMENT_HOST_MAP=f"faq.invalid={HOST}", SSL_CERT_FILE=str(CERT),
                NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
     args = [*cmd, "--from=2025-01-01", "--to=2025-01-01", "--status=closed", "--labels=3",
             "--rpm=100%", "--minFreeGb=1"]
@@ -336,6 +337,9 @@ def run(cmd, root, fmt):
     else:
         args += ["--estimate=1", "--includeClients=1", "--dictionaries=0"]
     if fmt == "jsonl":
+        invalid_map = dict(env, OMNIDESK_ATTACHMENT_HOST_MAP="faq.invalid=other.invalid")
+        invalid = subprocess.run(args, env=invalid_map, capture_output=True, timeout=10)
+        assert invalid.returncode and b"OMNIDESK_ATTACHMENT_HOST_MAP" in invalid.stderr
         lock = root / (".account-" + hashlib.sha256(HOST.encode()).hexdigest() + ".lock")
         REQUESTS.clear()
         with lock.open("a") as handle:
@@ -349,7 +353,7 @@ def run(cmd, root, fmt):
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             for alias in ("EXAMPLE.invalid:443", "example.invalid.:0443"):
                 busy = subprocess.run(args,
-                                      env=dict(env, OMNIDESK_HOST=alias), capture_output=True, timeout=30)
+                                      env=dict(env, OMNIDESK_HOST=alias, OMNIDESK_ATTACHMENT_HOST_MAP=""), capture_output=True, timeout=30)
                 assert busy.returncode and b"already running" in busy.stderr.lower(), busy
                 assert not list(root.glob("????????????????")) and not REQUESTS
 
@@ -521,6 +525,7 @@ def check_offline_packaging(binary, root):
     root.mkdir(mode=0o700)
     env = dict(os.environ, OMNIDESK_OUTPUT=str(root), OMNIDESK_HOST=HOST, OMNIDESK_API_KEY="test-only",
                OMNIDESK_EMAIL="agent@example.invalid", OMNIDESK_ATTACHMENT_HOSTS=FILE_HOST,
+               OMNIDESK_ATTACHMENT_HOST_MAP=f"faq.invalid={HOST}",
                SSL_CERT_FILE=str(CERT), NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
     args = [binary, "--from=2025-01-01", "--to=2025-01-01", "--status=closed", "--labels=3",
             "--resolveNames=1", "--attachments=1", "--rpm=100%", "--minFreeGb=1"]

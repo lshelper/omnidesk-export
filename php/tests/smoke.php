@@ -673,8 +673,17 @@ try {
     ]);
     $downloader = new ExportClient($attachmentHttp, 10, static function (float $seconds): void {
         // Skip pacing between local mock requests.
-    }, ['files.example.invalid']);
+    }, ['files.example.invalid'], ExportClient::attachmentAliases('faq.invalid=example.invalid', 'example.invalid'));
+    foreach (['/api/users', '/attachment/', '/attachment/../api', '/attachment/%2e%2e%2fapi', '/attachment/%5cfile'] as $path) {
+        try {
+            $downloader->download('https://faq.invalid' . $path, 'example.invalid', 5);
+            throw new LogicException('Invalid alias path accepted');
+        } catch (RuntimeException $error) {
+            checkExport($error->getMessage() === 'Invalid mapped attachment path', 'Alias path check');
+        }
+    }
     foreach ([
+        'https://faq.invalid:8443/attachment/a',
         'http://example.invalid/a',
         'https://example.invalid.other/a',
         'https://example.invalid@other/a',

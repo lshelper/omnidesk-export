@@ -33,7 +33,13 @@ final class ExportClient
     private array $attachmentHosts;
 
     /** @param int|string $rpm Fixed requests per minute or a share such as "30%". */
-    public function __construct(ClientInterface $http, $rpm, ?callable $sleep = null, array $attachmentHosts = [])
+    public function __construct(
+        ClientInterface $http,
+        $rpm,
+        ?callable $sleep = null,
+        array $attachmentHosts = [],
+        private array $attachmentAliases = []
+    )
     {
         $this->http = $http;
         $this->attachmentHosts = $attachmentHosts;
@@ -203,6 +209,25 @@ final class ExportClient
         return $this->profiles[$id];
     }
 
+    public static function attachmentAliases(string $raw, string $account): array
+    {
+        $aliases = [];
+        if ($raw === '') {
+            return $aliases;
+        }
+        $account = preg_replace('/:443$/D', '', strtolower($account));
+        foreach (explode(',', strtolower($raw)) as $entry) {
+            if (!preg_match('/^([a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?)=(.+)$/D', $entry, $parts)
+                || preg_replace('/:443$/D', '', $parts[2]) !== $account
+                || preg_replace('/:443$/D', '', $parts[1]) === $account) {
+                throw new \InvalidArgumentException('Invalid OMNIDESK_ATTACHMENT_HOST_MAP');
+            }
+            $aliases[preg_replace('/:443$/D', '', $parts[1])] = true;
+        }
+
+        return $aliases;
+    }
+
     public function download(string $url, string $host, int $size): StreamInterface
     {
         if (!preg_match('~^https://([^/]+)/([^?]*)(.*)$~iD', $url, $parts)
@@ -211,6 +236,14 @@ final class ExportClient
             throw new RuntimeException('Invalid attachment URL or unexpected host');
         }
         $authority = strtolower($parts[1]);
+        if (isset($this->attachmentAliases[preg_replace('/:443$/D', '', $authority)])) {
+            $decoded = rawurldecode($parts[2]);
+            if (!str_starts_with($parts[2], 'attachment/') || $decoded === 'attachment/'
+                || preg_match('~(^|/)[.]{1,2}(/|$)~', $decoded) || strpbrk($decoded, "\\\0\r\n") !== false) {
+                throw new RuntimeException('Invalid mapped attachment path');
+            }
+            $parts[1] = $authority = $host;
+        }
         $sameOrigin = preg_replace('/:443$/D', '', $authority) === preg_replace('/:443$/D', '', strtolower($host));
         $options = ['decode_content' => true];
         if (!$sameOrigin) {

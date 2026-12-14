@@ -5,7 +5,7 @@ if ($argc === 1 || in_array('--help', $argv, true)) {
     echo <<<'HELP'
 Usage: php export.php --from=YYYY-MM-DD --to=YYYY-MM-DD [--name=value ...]
 Required environment: OMNIDESK_HOST OMNIDESK_EMAIL OMNIDESK_API_KEY
-Optional: OMNIDESK_OUTPUT OMNIDESK_ATTACHMENT_HOSTS
+Optional: OMNIDESK_OUTPUT OMNIDESK_ATTACHMENT_HOSTS OMNIDESK_ATTACHMENT_HOST_MAP
 Filters: channel group status labels customFields
 Options: format=jsonl|csv rpm=10|30% resume=ID minFreeGb=5 logInterval=60
 Flags (0 or 1): notes metadataOnly estimate dictionaries (default 1) resolveNames
