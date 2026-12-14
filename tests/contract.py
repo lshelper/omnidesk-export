@@ -202,6 +202,10 @@ def run(cmd, root, fmt):
         for flag in ("--logInterval=010", "--logInterval=0x10", "--minFreeGb=05", "--minFreeGb=0x1"):
             invalid = subprocess.run([*base, flag, "--estimate=1"], env=env, capture_output=True, timeout=10)
             assert invalid.returncode and not REQUESTS, invalid
+        for value in ("030%", "010", "0%", "101%", "0", "1501"):
+            invalid_rate = ["--rpm=" + value if arg == "--rpm=100%" else arg for arg in args]
+            invalid = subprocess.run([*invalid_rate, "--estimate=1"], env=env, capture_output=True, timeout=10)
+            assert invalid.returncode and not REQUESTS, invalid
     API.estimate = fmt == "estimate"
     API.retry_at = 0 if fmt == "metadata" else None
     API.timeout_once = fmt == "metadata"

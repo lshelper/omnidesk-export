@@ -17,6 +17,7 @@ import (
 
 func (j *job) setRate() {
 	fixed := strings.TrimSuffix(j.rpm, "%")
+	require(match("^[1-9][0-9]{0,3}$", fixed), "invalid rpm: use decimal digits without leading zeros")
 	n := num(fixed)
 	require(n > 0 && n <= 1500, "invalid rpm")
 	if fixed != j.rpm {

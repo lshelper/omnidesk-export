@@ -41,10 +41,10 @@ final class ExportClient
             $this->percent = (int)$matches[1];
             // Pace transport retries conservatively until Omni reports the account limit.
             $this->interval = 60;
-        } elseif ((is_int($rpm) || (is_string($rpm) && ctype_digit($rpm))) && $rpm >= 1 && $rpm <= 1500) {
+        } elseif ((is_int($rpm) || (is_string($rpm) && preg_match('/^[1-9][0-9]{0,3}$/D', $rpm))) && $rpm >= 1 && $rpm <= 1500) {
             $this->interval = 60 / (int)$rpm;
         } else {
-            throw new \InvalidArgumentException('rpm must be 1..1500 or 1%..100%');
+            throw new \InvalidArgumentException('rpm must be 1..1500 or 1%..100% without leading zeros');
         }
         $this->sleep = $sleep ?? static function (float $seconds): void {
             usleep((int)ceil($seconds * 1000000));
