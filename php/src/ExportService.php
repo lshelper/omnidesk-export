@@ -123,10 +123,7 @@ final class ExportService
             $this->client->useRateState($state, $progress);
             $query = $options['query'];
             $progress('[1/3] Counting cases');
-            [$total, $first] = $this->casePage($query, 1);
-            if (count($first) > $total) {
-                throw new RuntimeException('Inconsistent sample size');
-            }
+            [$total, $first] = $this->samplePage($query, 1);
             $sample = min(100, $total);
             $progress("[2/3] Cases $total, selecting 0/$sample | " . $this->client->statistics());
             $positions = [];
@@ -230,8 +227,8 @@ final class ExportService
             $mid = $start + intdiv($end - $start, 2);
             $left = ['to_time' => $mid] + $query;
             $right = ['from_time' => $mid + 1] + $query;
-            [$leftCount, $leftRows] = $this->casePage($left, 1);
-            [$rightCount, $rightRows] = $this->casePage($right, 1);
+            [$leftCount, $leftRows] = $this->samplePage($left, 1);
+            [$rightCount, $rightRows] = $this->samplePage($right, 1);
             if ($leftCount + $rightCount !== $total) {
                 throw new RuntimeException('Case count changed. Repeat the estimate.');
             }
@@ -256,7 +253,7 @@ final class ExportService
             $target = intdiv($position, 100) + 1;
             if ($target !== $page) {
                 $page = $target;
-                [$size, $items] = $this->casePage($query, $page);
+                [$size, $items] = $this->samplePage($query, $page);
                 if ($size !== $total) {
                     throw new RuntimeException('Case count changed. Repeat the estimate.');
                 }
@@ -269,6 +266,17 @@ final class ExportService
             $this->checkFilters($case, $query);
             yield $case;
         }
+    }
+
+    private function samplePage(array $query, int $page): array
+    {
+        [$total, $rows] = $this->casePage($query, $page);
+        $remaining = $total - ($page - 1) * 100;
+        if (count($rows) > min(100, $remaining)) {
+            throw new RuntimeException('Inconsistent sample size');
+        }
+
+        return [$total, $rows];
     }
 
     private function casePage(array $query, int $page): array

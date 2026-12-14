@@ -42,6 +42,7 @@ def page(kind, *rows):
 class API(BaseHTTPRequestHandler):
     auth = AUTH
     fail_once = False
+    case_total = None
     case_override = {}
     message_override = {}
     invalid_text = None
@@ -143,6 +144,8 @@ class API(BaseHTTPRequestHandler):
                     else:
                         event["value"] = "closed"
                 routes["cases/10/changelog.json"] = {"total_count": 2, "changelog": [event]}
+            if API.case_total is not None:
+                routes["cases.json"]["total_count"] = API.case_total
             data = json.dumps(routes[path[5:]]).encode()
             if path == "/api/cases/11/messages.json" and API.invalid_text:
                 data = data.replace(b'"message_id": 4', b'"message_id": 4, "content": "Re' + API.invalid_text + b'ply"')
@@ -266,6 +269,7 @@ def check_invalid_fields(args, env, root):
 def run(cmd, root, fmt):
     API.auth = AUTH
     API.history_attempt = 0
+    API.expanded = False
     REQUESTS.clear()
     root.mkdir(mode=0o700)
     env = dict(os.environ, OMNIDESK_OUTPUT=str(root), OMNIDESK_HOST=HOST, OMNIDESK_API_KEY="test-only",
@@ -282,6 +286,15 @@ def run(cmd, root, fmt):
             invalid_rate = ["--rpm=" + value if arg == "--rpm=100%" else arg for arg in args]
             invalid = subprocess.run([*invalid_rate, "--estimate=1"], env=env, capture_output=True, timeout=10)
             assert invalid.returncode and not REQUESTS, invalid
+        for total in (0, 1):
+            API.case_total = total
+            try:
+                invalid = subprocess.run([*args, "--estimate=1"], env=env, capture_output=True, timeout=10)
+                assert invalid.returncode and b"sample size" in invalid.stderr, invalid
+                assert REQUESTS == ["/api/cases.json"]
+                REQUESTS.clear()
+            finally:
+                API.case_total = None
         check_invalid_fields(args, env, root)
     API.expanded = fmt in ("estimate", "jsonl")
     if API.expanded:

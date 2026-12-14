@@ -11,6 +11,13 @@ import (
 	"time"
 )
 
+func (j *job) samplePage(from, to int64, number int) page {
+	data := j.page("cases.json", "case", number, j.caseQuery(from, to))
+	remaining := data.total - (number-1)*100
+	require(len(data.rows) <= min(100, remaining), "inconsistent sample size")
+	return data
+}
+
 // Split busy intervals before reaching the API's 500-page cap.
 func (j *job) sampleRange(from, to int64, first page, positions []int) []object {
 	if len(positions) == 0 {
@@ -19,8 +26,8 @@ func (j *job) sampleRange(from, to int64, first page, positions []int) []object 
 	if first.total > 50000 {
 		require(from < to, "sample range exceeds API limits")
 		mid := from + (to-from)/2
-		left := j.page("cases.json", "case", 1, j.caseQuery(from, mid))
-		right := j.page("cases.json", "case", 1, j.caseQuery(mid+1, to))
+		left := j.samplePage(from, mid, 1)
+		right := j.samplePage(mid+1, to, 1)
 		require(left.total+right.total == first.total, "sample count changed")
 		var a, b []int
 		for _, p := range positions {
@@ -38,7 +45,7 @@ func (j *job) sampleRange(from, to int64, first page, positions []int) []object 
 	for _, pos := range positions {
 		n := pos/100 + 1
 		if n != pageNumber {
-			data = j.page("cases.json", "case", n, j.caseQuery(from, to))
+			data = j.samplePage(from, to, n)
 			pageNumber = n
 		}
 		require(data.total == first.total && pos%100 < len(data.rows), "sample page changed")
@@ -62,7 +69,7 @@ func (j *job) projectedSeconds(requests int, now time.Time) float64 {
 
 func (j *job) estimate() {
 	from, to := date(j.From).Unix(), date(j.To).Unix()+86399
-	first := j.page("cases.json", "case", 1, j.caseQuery(from, to))
+	first := j.samplePage(from, to, 1)
 	total := first.total
 	sample := min(total, 100)
 	fmt.Printf("Cases %d, sample %d\n", total, sample)
