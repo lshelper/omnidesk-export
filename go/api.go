@@ -116,6 +116,9 @@ func (j *job) get(target string, attachment bool, consume func(io.Reader) error)
 		}
 		start := time.Now()
 		j.reserveUntil(start.Add(j.pace))
+		if j.requests == 0 {
+			j.firstRequest = start
+		}
 		j.requests++
 		j.stats.record(req.URL.Path, attachment, attempt > 1)
 		r, e := j.client.Do(req)

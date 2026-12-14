@@ -200,7 +200,7 @@ type job struct {
 	config
 	dir, rateFile, stage               string
 	client                             *http.Client
-	next, started, last                time.Time
+	next, started, last, firstRequest  time.Time
 	pace                               time.Duration
 	percent, limit, requests, warnings int
 	log                                *os.File

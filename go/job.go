@@ -47,6 +47,19 @@ func (j *job) sampleRange(from, to int64, first page, positions []int) []string 
 	return ids
 }
 
+func (j *job) projectedSeconds(requests int, now time.Time) float64 {
+	interval := j.pace.Seconds()
+	if j.limit > 0 {
+		interval = max(interval, 60/float64(j.limit))
+	}
+	// Include a pending reset once, without scaling the wait inherited from a prior run.
+	pending := max(0, j.next.Sub(now).Seconds()-interval)
+	if j.requests > 1 {
+		interval = max(interval, now.Sub(j.firstRequest).Seconds()/float64(j.requests-1))
+	}
+	return float64(requests)*interval + pending
+}
+
 func (j *job) estimate() {
 	from, to := date(j.From).Unix(), date(j.To).Unix()+86399
 	first := j.page("cases.json", "case", 1, j.caseQuery(from, to))
@@ -83,8 +96,8 @@ func (j *job) estimate() {
 	if sample < total {
 		mark = "~"
 	}
-	seconds := max(j.pace.Seconds(), time.Since(j.started).Seconds()/float64(j.requests))
-	fmt.Printf("Cases %d, messages %s%d (sample %d), full export ~%d requests, ETA ~%s\n", total, mark, messages, sample, requests, duration(float64(requests)*seconds))
+	seconds := j.projectedSeconds(requests, time.Now())
+	fmt.Printf("Cases %d, messages %s%d (sample %d), full export ~%d requests, ETA ~%s\n", total, mark, messages, sample, requests, duration(seconds))
 }
 
 // Each finished day and ticket is an atomic checkpoint. A torn temporary file

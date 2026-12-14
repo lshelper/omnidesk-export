@@ -49,6 +49,24 @@ func TestRate(t *testing.T) {
 	j.setRate()
 	expectFailure(t, "missing rate_limit", func() { j.limits(&http.Response{StatusCode: 200}, time.Now()) })
 }
+func TestProjectedSeconds(t *testing.T) {
+	now := time.Now()
+	j := job{config: config{rpm: "1500"}, limit: 10, requests: 1, firstRequest: now}
+	j.setRate()
+	if got := j.projectedSeconds(30, now); got != 180 {
+		t.Fatalf("account cap: got %v seconds", got)
+	}
+	j.next = now.Add(66 * time.Second)
+	if got := j.projectedSeconds(30, now); got != 240 {
+		t.Fatalf("pending reset: got %v seconds", got)
+	}
+	j.requests = 3
+	j.firstRequest = now.Add(-16 * time.Second)
+	if got := j.projectedSeconds(30, now); got != 300 {
+		t.Fatalf("observed pace: got %v seconds", got)
+	}
+}
+
 func TestCheckpoint(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "case-42")
 	savePart(path, object{"case_id": 42})
