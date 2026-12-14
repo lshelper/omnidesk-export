@@ -58,9 +58,13 @@ final class ExportReadme
                 . 'Справочник сотрудников учитывает ответственных, оценённых сотрудников и авторов сообщений.';
         }
         if ($filters['include_attachments']) {
-            $lines[] = "- Пропущено вложений из-за расхождения размеров — {$stats['attachments_skipped']}. "
-                . 'Для них `path` равен null, `error` — `size_mismatch`, `file_size` — заявленный размер, '
-                . '`actual_size` — полученный размер в байтах. Событие в журнале — `ATTACHMENT_SKIPPED`.';
+            $lines[] = "- Пропущено вложений — {$stats['attachments_skipped']}. "
+                . 'При пропуске `path` равен null, причина указана в `error` и событии `ATTACHMENT_SKIPPED`.';
+            $lines[] = "- Встроенные картинки (`inline=true`) — {$stats['inline_images']}. "
+                . 'Они входят в общее число файлов. В HTML ссылки не переписаны.';
+            $lines[] = "- HTML писем с изменённым размером — {$stats['attachments_size_mismatch_saved']}. "
+                . 'При `size_mismatch=true` файл сохранён как `.html.blocked`. Поле `file_size` содержит размер API, '
+                . '`actual_size` — размер в TAR. При `error=size_mismatch` файл пропущен.';
             $lines[] = '- `attachments.tar` — архив вложений. Поле сообщения `attachments` содержит массив с '
                 . '`file_id`, исходным именем `file_name`, размером в байтах `file_size`, типом `mime_type` и '
                 . 'путём `path` внутри TAR в формате `<case_id>/<message_id>/<file_id>.<расширение>`. '

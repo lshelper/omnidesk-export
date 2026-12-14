@@ -317,6 +317,7 @@ func (j *job) messages(caseID string, estimate *attachmentEstimate, weight int) 
 		if j.on("attachments") {
 			messageID := str(m["message_id"])
 			items := j.prepareAttachments(caseID, messageID, row["attachments"])
+			items = j.withInline(items, textField(row, "content_html"))
 			if estimate != nil {
 				estimate.add(items, weight)
 			} else {

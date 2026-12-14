@@ -84,6 +84,13 @@ func writeCSV(w *csv.Writer, fields []string, r object) {
 	check(w.Write(line))
 }
 
+func storedSize(a object) int64 {
+	if a["size_mismatch"] == true {
+		return int64(integer(a["actual_size"]))
+	}
+	return int64(integer(a["file_size"]))
+}
+
 func (j *job) validateBlobs(ticket object) {
 	previousStage := j.stage
 	for _, raw := range list(ticket["messages"]) {
@@ -98,7 +105,7 @@ func (j *job) validateBlobs(ticket object) {
 			blob := j.path("blob-" + hash([]byte(str(a["path"]))))
 			info, err := os.Lstat(blob)
 			require(err == nil && info.Mode().IsRegular(), "missing saved attachment")
-			require(info.Size() == int64(integer(a["file_size"])) && digest(blob) == a["_sha256"],
+			require(info.Size() == storedSize(a) && digest(blob) == a["_sha256"],
 				"corrupt saved attachment")
 		}
 	}
@@ -107,7 +114,7 @@ func (j *job) validateBlobs(ticket object) {
 
 func (j *job) tarEntry(w *tar.Writer, a object) {
 	path := str(a["path"])
-	size := int64(integer(a["file_size"]))
+	size := storedSize(a)
 	require(match("^[0-9]+/[0-9]+/[0-9]+([.][A-Za-z0-9]+){1,2}$", path), "invalid attachment path")
 	j.space(size + 2048)
 	f, e := os.Open(j.path("blob-" + hash([]byte(path))))
@@ -202,6 +209,12 @@ func (j *job) writeRows(parts []indexedTicket, d dictionaries, stats map[string]
 					}
 					j.tarEntry(tw, a)
 					stats["attachments"]++
+					if a["inline"] == true {
+						stats["inline_images"]++
+					}
+					if a["size_mismatch"] == true {
+						stats["attachments_size_mismatch_saved"]++
+					}
 				}
 			}
 			if messages != nil {
@@ -239,15 +252,17 @@ func (j *job) writeRows(parts []indexedTicket, d dictionaries, stats map[string]
 func (j *job) packageFiles(parts []indexedTicket, d dictionaries, missing map[string][]any, dictionaryHash string) {
 	j.stage = "package"
 	stats := map[string]int{
-		"tickets":             len(parts),
-		"messages":            0,
-		"notes":               0,
-		"user_messages":       0,
-		"staff_messages":      0,
-		"automation_messages": 0,
-		"unknown_messages":    0,
-		"attachments":         0,
-		"attachments_skipped": 0,
+		"tickets":                         len(parts),
+		"messages":                        0,
+		"notes":                           0,
+		"user_messages":                   0,
+		"staff_messages":                  0,
+		"automation_messages":             0,
+		"unknown_messages":                0,
+		"attachments":                     0,
+		"attachments_skipped":             0,
+		"inline_images":                   0,
+		"attachments_size_mismatch_saved": 0,
 	}
 	files := j.writeRows(parts, d, stats)
 	if j.on("dictionaries") {
@@ -277,7 +292,7 @@ func (j *job) packageFiles(parts []indexedTicket, d dictionaries, missing map[st
 		require(sums["dictionaries.json"] == dictionaryHash, "dictionary changed during packaging")
 	}
 	manifest := object{
-		"schema_version": "1.6",
+		"schema_version": "1.7",
 		"exported_at":    time.Now().UTC().Format(time.RFC3339),
 		"source":         "omnidesk",
 		"format":         j.Format,

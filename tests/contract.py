@@ -30,6 +30,9 @@ CASE = dict(case_id=10, case_number="010", created_at=DATE, group_id=4, status="
             user_id=6, language_id=1, rating="high", rated_staff_id=7, rating_comment="Спасибо",
             first_response_speed=2, custom_fields={"cf_1": NESTED, "cf_2": "omit-me"},
             channel_source="test", deleted=False, spam=0)
+INLINE = "/attachment/download/" + "a" * 32 + "/5/image.png"
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+MAIL = b"<div>Full original message</div>"
 DATA = {1: b"hello world", 2: b"MZtest", 3: b"wrong-size"}
 REQUESTS = []
 ERRORS = []
@@ -46,6 +49,7 @@ class API(BaseHTTPRequestHandler):
     profile_override = {}
     case_override = {}
     message_override = {}
+    mail_test = False
     attachment_override = {}
     invalid_text = None
     message_case = 11
@@ -98,7 +102,19 @@ class API(BaseHTTPRequestHandler):
             API.timeout_once = False
             self.send_error(408)
             return
-        if path.startswith(("/files/", "/attachment/")):
+        if path == INLINE.replace("/5/", "/8/"):
+            self.send_error(404)
+            return
+        if path == INLINE.replace("/5/", "/9/"):
+            self.send_error(410)
+            return
+        if path == INLINE.replace("/5/", "/10/"):
+            data = MAIL
+        elif path == INLINE:
+            data = PNG
+        elif path in ("/attachment/4/mail", "/attachment/6/mail"):
+            data = MAIL
+        elif path.startswith(("/files/", "/attachment/")):
             assert self.path.endswith("a%20b%231?sig=private")
             data = DATA[int(path.split("/")[2])]
         else:
@@ -113,12 +129,26 @@ class API(BaseHTTPRequestHandler):
                      mime_type="text/plain", url=f"https://{'faq.invalid' if i == 1 else FILE_HOST}/{'attachment' if i == 1 else 'files'}/{i}/a b#1?sig=private")
                 for i, name in enumerate(["note.txt", "run.exe", "wrong.txt"], 1)]
             items[0].update(API.attachment_override)
+            if API.mail_test:
+                for file_id in (4, 6):
+                    items.append(dict(file_id=file_id, file_name="email_html_version.html", mime_type="text/html",
+                                      file_size=8, url=f"https://faq.invalid/attachment/{file_id}/mail"))
             user = dict(case_id="10", message_id=1, note=False, user_id=6, created_at=DATE, attachments=items,
                         content_html="<p>Hi &amp; welcome</p><script>hidden</script><div>Line 2</div>"
                                      "<blockquote>First</blockquote><blockquote>Second</blockquote>"
                                      "<pre>3</pre><pre>4</pre><pre>\n  a\n\n    <code>b &amp; c</code><br>  d</pre>"
                                      '<p><img alt="Payment &amp; status" src="cid:test"><img alt=" "></p>'
                                      "<section>End</section>")
+            if API.mail_test:
+                user["content_html"] += (
+                    f'<img src="https://faq.invalid{INLINE}"><img src="{INLINE}">'
+                    f'<img src="{INLINE.replace("/5/", "/1/")}">'
+                    f'<img src="https://{FILE_HOST}{INLINE.replace("/5/", "/7/")}">'
+                    f'<img src="{INLINE.replace("/5/", "/8/")}">'
+                    f'<img src="{INLINE.replace("/5/", "/9/")}">'
+                    f'<img src="{INLINE.replace("/5/", "/10/")}">'
+                    '<img src="/api/users/6.json">'
+                )
             staff = dict(message_id=2, note=False, staff_id=8, content="Reply", sent_at=SENT,
                          rating="middle", rating_comment="Message feedback", rated_staff_id=9,
                          created_at=DATE.replace("00:00:00", "00:02:00"))
@@ -159,6 +189,12 @@ class API(BaseHTTPRequestHandler):
             if path == "/api/cases/11/messages.json" and API.invalid_text:
                 data = data.replace(b'"message_id": 4', b'"message_id": 4, "content": "Re' + API.invalid_text + b'ply"')
         self.send_response(200)
+        if path == INLINE:
+            self.send_header("Content-Type", "image/png")
+        if path in ("/attachment/4/mail", "/attachment/6/mail"):
+            self.send_header("Content-Type", "text/html;charset=UTF-8")
+            if path == "/attachment/4/mail":
+                self.send_header("Content-Disposition", "attachment; filename=email_html_version.html")
         gate = API.body_gate if path.startswith("/attachment/1/") else None
         if gate or API.missing_limit:
             self.send_header("Content-Length", str(len(data)))
@@ -208,8 +244,8 @@ def inspect(folder, fmt):
         assert set(z.namelist()) == set(m["files"]) | {"manifest.json"}
         assert m["filters"]["include_active_chats"] is API.expanded
         assert m["filters"]["include_merged_cases"] is API.expanded
-        assert m["schema_version"] == "1.6"
-        assert b"sent_at" in z.read("readme.md") and b"1.6" in z.read("readme.md")
+        assert m["schema_version"] == "1.7"
+        assert b"sent_at" in z.read("readme.md") and b"1.7" in z.read("readme.md")
         for name in m["files"]:
             data = z.read(name)
             assert hashlib.sha256(data).hexdigest() == m["sha256"][name]
@@ -668,6 +704,39 @@ def check_offline_packaging(binary, root):
         assert b"DICTIONARIES_RESTORED" in archive.read("export.snapshot.log")
 
 
+def check_mail(cmd, root):
+    root.mkdir(mode=0o700)
+    env = dict(os.environ, OMNIDESK_OUTPUT=str(root), OMNIDESK_HOST=HOST, OMNIDESK_API_KEY="test-only",
+               OMNIDESK_EMAIL="agent@example.invalid", OMNIDESK_ATTACHMENT_HOSTS=FILE_HOST,
+               OMNIDESK_ATTACHMENT_HOST_MAP=f"faq.invalid={HOST}", SSL_CERT_FILE=str(CERT),
+               NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+    args = [*cmd, "--from=2025-01-01", "--to=2025-01-01", "--status=closed", "--labels=3",
+            "--attachments=1", "--rpm=100%", "--minFreeGb=1"]
+    REQUESTS.clear()
+    API.mail_test = True
+    API.auth = AUTH
+    result = subprocess.run(args, env=env, capture_output=True, timeout=30)
+    API.mail_test = False
+    assert result.returncode == 0, result
+    assert REQUESTS.count(INLINE) == 1
+    with ZipFile(next(root.glob("*/export.zip"))) as z:
+        stats = json.loads(z.read("manifest.json"))["statistics"]
+        assert stats["inline_images"] == stats["attachments_size_mismatch_saved"] == 1, stats
+        assert stats["attachments_skipped"] == 5 and stats["attachments"] == 4
+        rows = json.loads(z.read("tickets.jsonl").splitlines()[0])["messages"][0]["attachments"]
+        assert rows[6]["error"] == "inline_not_found" and rows[6]["http_status"] == 404
+        assert rows[7]["error"] == "inline_not_found" and rows[7]["http_status"] == 410
+        assert rows[8]["error"] == "invalid_inline_image" and rows[8]["path"] is None
+        assert len(rows) == 9 and rows[3]["size_mismatch"] and rows[3]["actual_size"] == len(MAIL)
+        assert rows[3]["file_size"] == 8 and rows[4]["error"] == "size_mismatch"
+        assert rows[5]["inline"] and rows[5]["file_size"] == len(PNG)
+        assert b"ATTACHMENT_SIZE_MISMATCH_SAVED" in z.read("export.snapshot.log")
+        with tarfile.open(fileobj=io.BytesIO(z.read("attachments.tar"))) as tar:
+            assert tar.extractfile("10/1/4.html.blocked").read() == MAIL
+            assert tar.extractfile("10/1/5.png").read() == PNG
+        return rows
+
+
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
     CERT = work / "cert.pem"
@@ -689,6 +758,10 @@ with tempfile.TemporaryDirectory() as tmp:
     if not go_binary:
         go_binary = work / "export"
         subprocess.run(["go", "build", "-o", go_binary, "."], cwd=ROOT / "go", check=True)
+    php_mail = check_mail(["php", ROOT / "php/export.php"], work / "php-mail")
+    go_mail = check_mail([go_binary], work / "go-mail")
+    assert go_mail == php_mail
+    print("email HTML and inline images OK")
     for mode in ("estimate", "metadata", "jsonl", "csv"):
         php = run(["php", ROOT / "php/export.php"], work / ("php-" + mode), mode)
         go = run([go_binary], work / ("go-" + mode), mode)

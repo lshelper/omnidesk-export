@@ -59,7 +59,7 @@ final class ExportFiles
         }
         $this->state = [
             'indexVersion' => self::INDEX_VERSION,
-            'attachmentPathVersion' => 2,
+            'attachmentPathVersion' => 3,
             'committedIntervals' => 0,
             'nextFrom' => $options['query']['from_time'],
             'indexOffset' => 0,
@@ -97,7 +97,7 @@ final class ExportFiles
                 && (is_file("$directory/manifest.json") || !is_file("$directory/index.jsonl"))) {
                 throw new RuntimeException('Export already complete');
             }
-            if (!empty($options['attachments']) && ($this->state['attachmentPathVersion'] ?? null) !== 2) {
+            if (!empty($options['attachments']) && ($this->state['attachmentPathVersion'] ?? null) !== 3) {
                 throw new RuntimeException('Incompatible index. Start a new attachment export without --resume.');
             }
         }
@@ -428,9 +428,9 @@ final class ExportFiles
         }
     }
 
-    public function attachments(ExportClient $client, int $caseId, int $messageId, array $items): array
+    public function attachments(ExportClient $client, int $caseId, int $messageId, array $items, string $html = ''): array
     {
-        $files = $this->archive->add($client, $this->state['options']['host'], $caseId, $messageId, $items);
+        $files = $this->archive->add($client, $this->state['options']['host'], $caseId, $messageId, $items, $html);
         $this->log->stage('messages', ['case' => $caseId]);
 
         return $files;
@@ -486,6 +486,12 @@ final class ExportFiles
                     $this->state['skippedAttachments'] = ($this->state['skippedAttachments'] ?? 0) + 1;
                 } else {
                     $this->state['attachmentCount']++;
+                    if (!empty($attachment['inline'])) {
+                        $this->state['inlineImages'] = ($this->state['inlineImages'] ?? 0) + 1;
+                    }
+                    if (!empty($attachment['size_mismatch'])) {
+                        $this->state['savedMismatch'] = ($this->state['savedMismatch'] ?? 0) + 1;
+                    }
                 }
             }
         }
@@ -583,7 +589,7 @@ final class ExportFiles
         $this->log->event('PACKAGE_START');
         $package = new ExportPackage($this->dir, $this->disk);
         $entryCount = $package->publish([
-            'schema_version' => '1.6',
+            'schema_version' => '1.7',
             'exported_at' => gmdate('Y-m-d\TH:i:s\Z'),
             'source' => 'omnidesk',
             'format' => $this->format,
@@ -617,6 +623,8 @@ final class ExportFiles
                 'unknown_messages' => $this->state['unknown_messages'],
                 'notes' => $this->state['notes'],
                 'attachments' => $this->state['attachmentCount'],
+                'inline_images' => $this->state['inlineImages'] ?? 0,
+                'attachments_size_mismatch_saved' => $this->state['savedMismatch'] ?? 0,
                 'attachments_skipped' => $this->state['skippedAttachments'] ?? 0,
             ],
             'unresolved' => (object)$unresolved,

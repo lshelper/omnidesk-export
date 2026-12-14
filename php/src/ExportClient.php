@@ -228,6 +228,17 @@ final class ExportClient
         return $aliases;
     }
 
+    public function accountAttachment(string $url, string $host): bool
+    {
+        if (!preg_match('~^https://([^/]+)/attachment/~i', $url, $parts)) {
+            return false;
+        }
+        $authority = preg_replace('/:443$/D', '', strtolower($parts[1]));
+
+        return $authority === preg_replace('/:443$/D', '', strtolower($host))
+            || isset($this->attachmentAliases[$authority]);
+    }
+
     public function download(string $url, string $host, int $size): StreamInterface
     {
         return $this->prepareDownload($url, $host, $size)();
@@ -347,7 +358,13 @@ final class ExportClient
                             $body->rewind();
                         }
 
-                        return $body;
+                        return FnStream::decorate($body, [
+                            'getMetadata' => static fn($key = null) => match ($key) {
+                                'response_type' => strtolower(trim(explode(';', $response->getHeaderLine('Content-Type'))[0])),
+                                'disposition' => strtolower(trim(explode(';', $response->getHeaderLine('Content-Disposition'))[0])),
+                                default => $body->getMetadata($key),
+                            },
+                        ]);
                     }
                     try {
                         return $this->decode((string)$response->getBody(), $key);

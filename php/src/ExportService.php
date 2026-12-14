@@ -751,15 +751,19 @@ final class ExportService
                     if (!is_array($attachments)) {
                         throw new RuntimeException("Invalid attachments case=$id message=$messageId");
                     }
+                    $html = $row['content_html'] ?? '';
                     if ($files !== null) {
-                        $message['attachments'] = $files->attachments($this->client, $id, $messageId, $attachments);
+                        $message['attachments'] = $files->attachments(
+                            $this->client, $id, $messageId, $attachments, $html
+                        );
                     } else {
                         $prepared = AttachmentArchive::prepare(
                             $this->client,
                             $options['host'],
                             $id,
                             $messageId,
-                            $attachments
+                            $attachments,
+                            html: $html
                         );
                         foreach ($prepared as $item) {
                             $message['attachmentSizes'][] = $item['file_size'];

@@ -142,7 +142,11 @@ func savePart(path string, v any) string {
 }
 
 func (j *job) exportSignature() string {
-	return hash(encode([]any{filepath.Base(j.dir), j.config, j.email}))
+	fields := []any{filepath.Base(j.dir), j.config, j.email}
+	if j.on("attachments") {
+		fields = append(fields, "attachments-v3")
+	}
+	return hash(encode(fields))
 }
 
 type ticketCheckpoint struct {

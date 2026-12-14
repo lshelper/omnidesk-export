@@ -125,7 +125,7 @@ function checkPackage(string $directory): string
         $json = $zip->getFromName('manifest.json');
         checkExport($json === file_get_contents("$directory/manifest.json"), 'Different packaged manifest');
         $manifest = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
-        checkExport($manifest['schema_version'] === '1.6', 'Wrong package schema');
+        checkExport($manifest['schema_version'] === '1.7', 'Wrong package schema');
         checkExport($zip->numFiles === count($manifest['files']) + 1, 'Unexpected package entries');
         $log = file_get_contents("$directory/export.log");
         checkExport(strpos($log, " PACKAGE_READY files={$zip->numFiles} sha256=ok") !== false, 'ZIP entry count');
@@ -983,7 +983,8 @@ try {
     }
     checkExport($manifest['statistics'] === [
         'tickets' => 2, 'messages' => 3, 'user_messages' => 0, 'staff_messages' => 2,
-        'automation_messages' => 0, 'unknown_messages' => 1, 'notes' => 1, 'attachments' => 0, 'attachments_skipped' => 0,
+        'automation_messages' => 0, 'unknown_messages' => 1, 'notes' => 1, 'attachments' => 0,
+        'inline_images' => 0, 'attachments_size_mismatch_saved' => 0, 'attachments_skipped' => 0,
     ], 'Resume statistics');
     checkExport($manifest['unresolved']['labels'] === [98, 3], 'Unresolved labels');
     checkExport($manifest['files'] === ['tickets.jsonl', 'dictionaries.json', 'export.snapshot.log', 'readme.md'], 'Manifest files');

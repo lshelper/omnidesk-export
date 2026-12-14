@@ -109,7 +109,7 @@ func (s *requestStats) record(path string, attachment, retry bool) {
 }
 
 // External attachment hosts never receive the account credentials.
-func (j *job) get(target string, attachment bool, consume func(io.Reader) error) {
+func (j *job) get(target string, attachment bool, consume func(io.Reader, http.Header) error) {
 	if !attachment {
 		target = "https://" + j.Host + "/api/" + target
 	}
@@ -142,7 +142,7 @@ func (j *job) get(target string, attachment bool, consume func(io.Reader) error)
 					j.limits(r, start)
 				}
 				if status == 200 {
-					e = consume(r.Body)
+					e = consume(r.Body, r.Header)
 				}
 			}()
 			if status == 200 && e == nil {
@@ -244,7 +244,7 @@ func validAPIJSON(data []byte) bool {
 
 func (j *job) json(path string) []byte {
 	var b []byte
-	j.get(path, false, func(r io.Reader) error {
+	j.get(path, false, func(r io.Reader, _ http.Header) error {
 		var e error
 		b, e = io.ReadAll(io.LimitReader(r, (128<<20)+1))
 		return e

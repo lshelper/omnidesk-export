@@ -2,6 +2,7 @@ package main
 
 import (
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -162,6 +163,7 @@ type attachment struct {
 	name   string
 	mime   any
 	target string
+	inline bool
 }
 
 func (j *job) prepareAttachments(caseID, messageID string, raw any) []attachment {
@@ -202,13 +204,28 @@ func (j *job) download(caseID, messageID string, items []attachment) []object {
 	out := make([]object, 0, len(items))
 	for _, item := range items {
 		j.stage = "attachment case=" + caseID + " message=" + messageID + " file=" + str(item.id)
-		j.space(item.size + 2048)
+		limit := item.size
+		target, err := url.Parse(item.target)
+		check(err)
+		mail := item.name == "email_html_version.html" && item.mime == "text/html" &&
+			sameAccountOrigin(target.Host, j.Host) && strings.HasPrefix(target.EscapedPath(), "/attachment/")
+		if mail {
+			limit += mailAllowance
+		}
+		if item.inline {
+			limit = inlineLimit
+		}
+		j.space(limit + 2048)
 		meta := object{
 			"file_id": item.id, "file_name": item.name, "mime_type": item.mime,
 			"file_size": item.size, "path": nil,
 		}
 		base := caseID + "/" + messageID + "/" + str(item.id)
-		j.storeBlob(item.target, base, item.size, meta)
+		if item.inline {
+			meta["inline"] = true
+			meta["file_size"] = nil
+		}
+		j.storeBlob(item, base, limit, meta)
 		// Preserve the file context on failure, but never carry it to the next item.
 		j.stage = previousStage
 		out = append(out, meta)
@@ -216,17 +233,35 @@ func (j *job) download(caseID, messageID string, items []attachment) []object {
 	return out
 }
 
-func (j *job) storeBlob(target, base string, size int64, meta object) {
+func (j *job) storeBlob(item attachment, base string, limit int64, meta object) {
+	if item.inline {
+		// Deleted inline resources are optional. Fail normally on quota, auth and I/O errors.
+		defer func() {
+			if err := recover(); err != nil {
+				httpFailure, ok := err.(failure)
+				if !ok || (httpFailure.status != 404 && httpFailure.status != 410) {
+					panic(err)
+				}
+				meta["error"] = "inline_not_found"
+				meta["http_status"] = httpFailure.status
+				j.event("WARN", "ATTACHMENT_SKIPPED", " ", j.stage, " reason=inline_not_found status=", httpFailure.status)
+			}
+		}()
+	}
 	f, e := os.CreateTemp(j.dir, ".download-*")
 	check(e)
 	defer f.Close()
 	defer os.Remove(f.Name())
 	var actual int64
-	j.get(target, true, func(r io.Reader) error {
+	var mime string
+	var disposition bool
+	j.get(item.target, true, func(r io.Reader, h http.Header) error {
+		mime = strings.ToLower(strings.TrimSpace(strings.SplitN(h.Get("Content-Type"), ";", 2)[0]))
+		disposition = strings.EqualFold(strings.TrimSpace(strings.SplitN(h.Get("Content-Disposition"), ";", 2)[0]), "attachment")
 		check(f.Truncate(0))
 		_, e := f.Seek(0, 0)
 		check(e)
-		n, e := io.Copy(f, io.LimitReader(r, size))
+		n, e := io.Copy(f, io.LimitReader(r, limit))
 		if e != nil {
 			return e
 		}
@@ -234,17 +269,41 @@ func (j *job) storeBlob(target, base string, size int64, meta object) {
 		actual = n + extra
 		return e
 	})
-	if actual != size {
-		meta["actual_size"] = actual
-		meta["error"] = "size_mismatch"
-		j.event("WARN", "ATTACHMENT_SKIPPED", " ", j.stage, " reason=size_mismatch expected=", size, " actual=", actual)
-		return
-	}
-	prefix := make([]byte, min(size, prefixLimit+utf8.UTFMax-1))
+	prefix := make([]byte, min(actual, limit, prefixLimit+utf8.UTFMax-1))
 	_, e = f.ReadAt(prefix, 0)
 	check(e)
 	check(f.Close())
-	path := base + suffix(str(meta["file_name"]), str(meta["mime_type"]), attachmentPrefix(prefix))
+	declared := str(item.mime)
+	if item.inline {
+		declared = mime
+	}
+	ext := suffix(item.name, declared, attachmentPrefix(prefix))
+	reason := ""
+	if item.inline {
+		meta["actual_size"] = actual
+		if actual > limit || !strings.HasPrefix(mime, "image/") || strings.HasSuffix(ext, ".blocked") {
+			reason = "invalid_inline_image"
+		} else {
+			meta["mime_type"] = mime
+			meta["file_size"] = actual
+		}
+	} else if actual != item.size {
+		meta["actual_size"] = actual
+		if actual > item.size && actual <= limit && disposition && mime == "text/html" &&
+			!strings.Contains(string(prefix), "Файл недоступен") && match("(?i)<(html|div|p|body|table|span|br|a)([[:space:]>])", string(prefix)) {
+			meta["size_mismatch"] = true
+			ext = ".html.blocked"
+			j.event("INFO", "ATTACHMENT_SIZE_MISMATCH_SAVED", " ", j.stage, " expected=", item.size, " actual=", actual)
+		} else {
+			reason = "size_mismatch"
+		}
+	}
+	if reason != "" {
+		meta["error"] = reason
+		j.event("WARN", "ATTACHMENT_SKIPPED", " ", j.stage, " reason=", reason, " expected=", item.size, " actual=", actual)
+		return
+	}
+	path := base + ext
 	meta["path"] = path
 	meta["_sha256"] = digest(f.Name())
 	check(os.Rename(f.Name(), j.path("blob-"+hash([]byte(path)))))

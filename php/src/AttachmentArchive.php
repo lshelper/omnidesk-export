@@ -6,6 +6,9 @@ use RuntimeException;
 
 final class AttachmentArchive
 {
+    private const INLINE_LIMIT = 16777216;
+    private const MAIL_ALLOWANCE = 1048576;
+
     private $stream;
     private $hash;
     private $disk;
@@ -25,7 +28,8 @@ final class AttachmentArchive
         int $caseId,
         int $messageId,
         array $items,
-        ?ExportLog $log = null
+        ?ExportLog $log = null,
+        string $html = ''
     ): array {
         $files = [];
         foreach ($items as $item) {
@@ -41,27 +45,78 @@ final class AttachmentArchive
             if ($size > 077777777777) {
                 throw new RuntimeException('Attachment exceeds ustar size limit');
             }
+            $mail = $item['file_name'] === 'email_html_version.html'
+                && ($item['mime_type'] ?? null) === 'text/html'
+                && $client->accountAttachment($item['url'], $host);
+            $limit = $mail ? $size + self::MAIL_ALLOWANCE : $size;
             $files[$id] = [
+                'limit' => $limit,
                 'file_name' => $item['file_name'],
                 'file_size' => $size,
                 'mime_type' => $item['mime_type'] ?? null,
-                'download' => $client->prepareDownload($item['url'], $host, $size),
+                'download' => $client->prepareDownload($item['url'], $host, $limit),
             ];
+        }
+
+        if (stripos($html, '<img') !== false) {
+            self::addInlineImages($files, $client, $host, $html);
         }
 
         return $files;
     }
 
-    public function add(ExportClient $client, string $host, int $caseId, int $messageId, array $items): array
+    private static function addInlineImages(array &$files, ExportClient $client, string $host, string $html): void
     {
+        $doc = new \DOMDocument();
+        $doc->loadHTML(
+            '<meta charset="utf-8">' . str_replace("\0", '', $html),
+            LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING
+        );
+        foreach ($doc->getElementsByTagName('img') as $image) {
+            $src = $image->getAttribute('src');
+            if (str_starts_with($src, '/attachment/download/')) {
+                $src = "https://$host" . $src;
+            }
+            if (!$client->accountAttachment($src, $host) || strpbrk($src, '?#') !== false) {
+                continue;
+            }
+            $path = rawurldecode((string)parse_url($src, PHP_URL_PATH));
+            if (!preg_match('~^/attachment/download/(?<token>[0-9a-f]{32})/(?<id>[1-9][0-9]{0,18})/(?<name>[^/]+[.](?:png|jpe?g|gif|webp))$~iD', $path, $parts)
+                || preg_match('/[\x00-\x1f\x7f]/', $path) || strpbrk($path, "\\%") !== false
+                || !mb_check_encoding($path, 'UTF-8')) {
+                continue;
+            }
+            $id = filter_var($parts['id'], FILTER_VALIDATE_INT);
+            if (!$id || isset($files[$id])) {
+                continue;
+            }
+            $url = "https://$host/attachment/download/{$parts['token']}/$id/" . rawurlencode($parts['name']);
+            $files[$id] = [
+                'file_name' => $parts['name'],
+                'file_size' => 0,
+                'inline' => true,
+                'limit' => self::INLINE_LIMIT,
+                'download' => $client->prepareDownload($url, $host, self::INLINE_LIMIT),
+            ];
+        }
+    }
+
+    public function add(
+        ExportClient $client,
+        string $host,
+        int $caseId,
+        int $messageId,
+        array $items,
+        string $html = ''
+    ): array {
         $files = [];
         $context = ['case' => $caseId, 'message' => $messageId];
-        $prepared = self::prepare($client, $host, $caseId, $messageId, $items, $this->log);
+        $prepared = self::prepare($client, $host, $caseId, $messageId, $items, $this->log, $html);
         foreach ($prepared as $id => $item) {
             $this->log->stage('attachment', $context + ['file' => $id]);
             $path = "$caseId/$messageId/$id";
             $size = $item['file_size'];
-            $this->disk->beforeDownload($size);
+            $this->disk->beforeDownload($item['limit']);
             $files[$id] = [
                 'file_id' => $id,
                 'file_name' => $item['file_name'],
@@ -69,23 +124,65 @@ final class AttachmentArchive
                 'mime_type' => $item['mime_type'] ?? null,
                 'path' => null,
             ];
-            $body = ($item['download'])();
+            $inline = !empty($item['inline']);
+            if ($inline) {
+                $files[$id]['inline'] = true;
+                $files[$id]['file_size'] = null;
+            }
+            try {
+                $body = ($item['download'])();
+            } catch (RuntimeException $error) {
+                if (!$inline || !in_array($error->getCode(), [404, 410], true)) {
+                    throw $error;
+                }
+                $files[$id]['error'] = 'inline_not_found';
+                $files[$id]['http_status'] = $error->getCode();
+                $this->log->event('ATTACHMENT_SKIPPED', $context + [
+                    'file' => $id, 'reason' => 'inline_not_found', 'status' => $error->getCode(),
+                ], 'WARN');
+                continue;
+            }
             try {
                 $actual = $body->getMetadata('decoded_bytes') ?? $body->getSize();
-                if ($actual !== null && $actual !== $size) {
-                    $files[$id]['error'] = 'size_mismatch';
+                $type = $body->getMetadata('response_type');
+                $prefix = $actual ? $body->read(min(65536, $actual)) : '';
+                $extension = AttachmentExtension::resolve($item['file_name'], $inline ? $type : $item['mime_type'], $prefix);
+                $reason = null;
+                if ($inline) {
                     $files[$id]['actual_size'] = $actual;
+                    if (!$actual || $actual > $item['limit'] || !str_starts_with((string)$type, 'image/')
+                        || str_ends_with($extension, '.blocked')) {
+                        $reason = 'invalid_inline_image';
+                    } else {
+                        $files[$id]['mime_type'] = $type;
+                        $files[$id]['file_size'] = $actual;
+                        $size = $actual;
+                    }
+                } elseif ($actual !== null && $actual !== $size) {
+                    $files[$id]['actual_size'] = $actual;
+                    if ($actual > $size && $actual <= $item['limit'] && $type === 'text/html'
+                        && $body->getMetadata('disposition') === 'attachment'
+                        && !str_contains($prefix, 'Файл недоступен')
+                        && preg_match('~<(html|div|p|body|table|span|br|a)([[:space:]>])~i', $prefix)) {
+                        $files[$id]['size_mismatch'] = true;
+                        $extension = '.html.blocked';
+                        $this->log->event('ATTACHMENT_SIZE_MISMATCH_SAVED', $context + [
+                            'file' => $id, 'expected' => $size, 'actual' => $actual,
+                        ]);
+                        $size = $actual;
+                    } else {
+                        $reason = 'size_mismatch';
+                    }
+                }
+                if ($reason !== null) {
+                    $files[$id]['error'] = $reason;
                     $this->log->event('ATTACHMENT_SKIPPED', $context + [
-                        'file' => $id,
-                        'reason' => 'size_mismatch',
-                        'expected' => $size,
-                        'actual' => $actual,
+                        'file' => $id, 'reason' => $reason, 'expected' => $size, 'actual' => $actual,
                     ], 'WARN');
                     continue;
                 }
                 $this->disk->check($size + 2048);
-                $prefix = $size > 0 ? $body->read(min(65536, $size)) : '';
-                $path .= AttachmentExtension::resolve($item['file_name'], $item['mime_type'] ?? null, $prefix);
+                $path .= $extension;
                 $this->header($path, $size);
                 if ($prefix !== '') {
                     $this->write($prefix);
