@@ -234,7 +234,7 @@ func (j *job) writeRows(parts []string, d dictionaries, stats map[string]int) []
 	return files
 }
 
-func (j *job) packageFiles(parts []string, d dictionaries, missing map[string][]any) {
+func (j *job) packageFiles(parts []string, d dictionaries, missing map[string][]any, dictionaryHash string) {
 	j.stage = "package"
 	stats := map[string]int{
 		"tickets":             len(parts),
@@ -249,7 +249,6 @@ func (j *job) packageFiles(parts []string, d dictionaries, missing map[string][]
 	}
 	files := j.writeRows(parts, d, stats)
 	if j.on("dictionaries") {
-		atomic(j.path("dictionaries.json"), encode(d))
 		files = append(files, "dictionaries.json")
 	}
 	if stats["attachments_skipped"] > 0 {
@@ -271,6 +270,9 @@ func (j *job) packageFiles(parts []string, d dictionaries, missing map[string][]
 		check(e)
 		required += i.Size()
 		sums[name] = digest(path)
+	}
+	if j.on("dictionaries") {
+		require(sums["dictionaries.json"] == dictionaryHash, "dictionary changed during packaging")
 	}
 	manifest := object{
 		"schema_version": "1.4",

@@ -157,9 +157,10 @@ type dayCheckpoint struct {
 }
 
 type exportState struct {
-	Complete  bool            `json:"complete"`
-	Signature string          `json:"go_v2"`
-	Days      []dayCheckpoint `json:"days"`
+	DictionaryHash string          `json:"dictionaries_sha256,omitempty"`
+	Complete       bool            `json:"complete"`
+	Signature      string          `json:"go_v2"`
+	Days           []dayCheckpoint `json:"days"`
 }
 
 func (j *job) readDay(day dayCheckpoint) []object {
@@ -187,6 +188,7 @@ func (j *job) index(state *exportState) []string {
 			require(checkpoint.Date == name, "unexpected day in saved index")
 			tickets = j.readDay(checkpoint)
 		} else {
+			require(state.DictionaryHash == "", "missing day after dictionary checkpoint")
 			tickets = j.cases(day.Unix(), day.Unix()+86399)
 		}
 		for _, t := range tickets {
@@ -211,7 +213,7 @@ func (j *job) index(state *exportState) []string {
 	return parts
 }
 
-func (j *job) collect(parts []string, days []dayCheckpoint, d dictionaries) {
+func (j *job) collect(parts []string, state exportState, d dictionaries) {
 	start := time.Now()
 	done, added := 0, 0
 	marker := j.path("active-case")
@@ -220,12 +222,13 @@ func (j *job) collect(parts []string, days []dayCheckpoint, d dictionaries) {
 		check(err)
 	}
 	j.event("INFO", "EXPORT_START", " total=", len(parts))
-	for _, day := range days {
+	for _, day := range state.Days {
 		tickets := j.readDay(day)
 		for _, t := range tickets {
 			path := parts[done]
 			var full object
 			if !loadPart(path, &full) {
+				require(state.DictionaryHash == "", "missing ticket after dictionary checkpoint")
 				j.space(0)
 				id := str(t["case_id"])
 				if string(previous) == id {
@@ -241,7 +244,7 @@ func (j *job) collect(parts []string, days []dayCheckpoint, d dictionaries) {
 				j.validateBlobs(full)
 			}
 			require(str(full["case_id"]) == str(t["case_id"]), "case checkpoint mismatch")
-			if j.on("dictionaries") {
+			if j.on("dictionaries") && state.DictionaryHash == "" {
 				d.collect(full)
 			}
 			done++
@@ -304,19 +307,36 @@ func (j *job) export(state exportState) {
 	j.space(0)
 	parts := j.index(&state)
 	d := newDict()
-	j.collect(parts, state.Days, d)
+	j.collect(parts, state, d)
 	missing := map[string][]any{}
 	if j.on("dictionaries") {
-		missing = j.loadDict(d)
+		j.stage = "dictionaries"
+		path := j.path("dictionaries.json")
+		if state.DictionaryHash == "" {
+			// Old checkpoints have no trusted digest. Fetch once before packaging.
+			j.loadDict(d)
+			data := encode(d)
+			j.space(int64(len(data)))
+			atomic(path, data)
+			state.DictionaryHash = hash(data)
+			atomic(statePath, encode(state))
+		} else {
+			data, err := os.ReadFile(path)
+			check(err)
+			require(hash(data) == state.DictionaryHash, "dictionary checkpoint checksum mismatch")
+			check(json.Unmarshal(data, &d))
+			j.event("INFO", "DICTIONARIES_RESTORED")
+		}
+		missing = j.unresolved(d)
 	}
 	if j.resume != "" {
-		for _, name := range strings.Fields("tickets.csv messages.csv tickets.jsonl dictionaries.json readme.md export.snapshot.log") {
+		for _, name := range strings.Fields("tickets.csv messages.csv tickets.jsonl readme.md export.snapshot.log") {
 			if err := os.Remove(j.path(name)); err != nil && !os.IsNotExist(err) {
 				check(err)
 			}
 		}
 	}
-	j.packageFiles(parts, d, missing)
+	j.packageFiles(parts, d, missing, state.DictionaryHash)
 	state.Complete = true
 	atomic(statePath, encode(state))
 	entries, e := os.ReadDir(j.dir)

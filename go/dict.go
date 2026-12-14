@@ -150,8 +150,7 @@ func (j *job) lookup(d dictionaries, section, key, path string) {
 	}
 }
 
-func (j *job) loadDict(d dictionaries) map[string][]any {
-	j.stage = "dictionaries"
+func (j *job) loadDict(d dictionaries) {
 	for _, source := range [][3]string{
 		{"groups", "group", "groups"},
 		{"labels", "label", "labels"},
@@ -161,6 +160,9 @@ func (j *job) loadDict(d dictionaries) map[string][]any {
 	} {
 		j.lookup(d, source[0], source[1], source[2])
 	}
+}
+
+func (j *job) unresolved(d dictionaries) map[string][]any {
 	missing := map[string][]any{}
 	for s, entries := range d {
 		for k := range entries {

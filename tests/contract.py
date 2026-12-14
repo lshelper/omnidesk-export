@@ -42,6 +42,7 @@ class API(BaseHTTPRequestHandler):
     auth = AUTH
     fail_once = False
     invalid_text = None
+    block_zip = None
     timeout_once = False
     estimate = False
     history_attempt = 0
@@ -53,6 +54,10 @@ class API(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         q = parse_qs(urlsplit(self.path).query)
         REQUESTS.append(path)
+        if path == "/api/staff.json" and API.block_zip is not None:
+            job, = API.block_zip.glob("????????????????")
+            (job / "export.zip.tmp").mkdir()
+            API.block_zip = None
         if self.headers.get("Authorization") != (API.auth if path.startswith("/api/") else None):
             ERRORS.append(path)
             self.send_error(401)
@@ -378,6 +383,49 @@ def run(cmd, root, fmt):
     return inspect(folder, fmt)
 
 
+def check_offline_packaging(binary, root):
+    root.mkdir(mode=0o700)
+    env = dict(os.environ, OMNIDESK_OUTPUT=str(root), OMNIDESK_HOST=HOST, OMNIDESK_API_KEY="test-only",
+               OMNIDESK_EMAIL="agent@example.invalid", OMNIDESK_ATTACHMENT_HOSTS=FILE_HOST,
+               SSL_CERT_FILE=str(CERT), NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+    args = [binary, "--from=2025-01-01", "--to=2025-01-01", "--status=closed", "--labels=3",
+            "--resolveNames=1", "--attachments=1", "--rpm=100%", "--minFreeGb=1"]
+    API.auth = AUTH
+    API.block_zip = root
+    failed = subprocess.run(args, env=env, capture_output=True, timeout=30)
+    job, = root.glob("????????????????")
+    assert failed.returncode and not (job / "export.zip").exists(), failed
+    (job / "export.zip.tmp").rmdir()
+    dictionary = job / "dictionaries.json"
+    original = dictionary.read_bytes()
+    state = json.loads((job / "state.json").read_bytes())
+    assert state["dictionaries_sha256"] == hashlib.sha256(original).hexdigest()
+    tickets = (job / "tickets.jsonl").read_bytes()
+
+    args.append("--resume=" + job.name)
+    REQUESTS.clear()
+    API.auth = "disabled"
+    dictionary.unlink()
+    for replacement in (None, b"{}"):
+        if replacement is not None:
+            dictionary.write_bytes(replacement)
+        rejected = subprocess.run(args, env=env, capture_output=True, timeout=30)
+        assert rejected.returncode and not REQUESTS, rejected
+        assert not (job / "export.zip").exists() and not (job / "manifest.json").exists()
+        assert (job / "tickets.jsonl").read_bytes() == tickets
+
+    dictionary.write_bytes(original)
+    resumed = subprocess.run(args, env=env, capture_output=True, timeout=30)
+    assert resumed.returncode == 0 and not REQUESTS, resumed
+    with ZipFile(job / "export.zip") as archive:
+        assert archive.read("dictionaries.json") == original
+        assert archive.read("tickets.jsonl") == tickets
+        manifest = json.loads(archive.read("manifest.json"))
+        assert manifest["sha256"]["dictionaries.json"] == state["dictionaries_sha256"]
+        assert manifest["unresolved"]["staff"] == [8]
+        assert b"DICTIONARIES_RESTORED" in archive.read("export.snapshot.log")
+
+
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
     CERT = work / "cert.pem"
@@ -404,5 +452,7 @@ with tempfile.TemporaryDirectory() as tmp:
         go = run([go_binary], work / ("go-" + mode), mode)
         assert php == go, (php, go)
         print(mode, "OK")
+    check_offline_packaging(go_binary, work / "go-offline")
+    print("offline packaging OK")
     files.shutdown()
     server.shutdown()
