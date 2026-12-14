@@ -363,7 +363,7 @@ def run(cmd, root, fmt):
         if root.name.startswith("go-"):
             legacy["go_v4"] = legacy.pop("go_v5")
         else:
-            legacy["indexVersion"] = 10
+            legacy["indexVersion"] = 11
         (job / "state.json").write_text(json.dumps(legacy))
         old = subprocess.run(args, env=env, capture_output=True, timeout=30)
         assert old.returncode and b"incompatible" in old.stderr.lower() and not REQUESTS, old

@@ -367,7 +367,9 @@ try {
     $requests = [];
     $original = file_get_contents("$job/state.json");
     $invalid = json_decode($original, true, 512, JSON_THROW_ON_ERROR);
+    unset($invalid['stateSha256']);
     $invalid['sha256']['index.jsonl'] = hash_file('sha256', "$job/index.jsonl");
+    $invalid['stateSha256'] = hash('sha256', json_encode($invalid, JSON_THROW_ON_ERROR));
     file_put_contents("$job/state.json", json_encode($invalid, JSON_THROW_ON_ERROR));
     try {
         exportMock([], $requests, $delays)->run($job, $options, $progress);
@@ -1328,6 +1330,25 @@ try {
         checkExport($error->getMessage() === 'Omnidesk HTTP 403 cases.json page=2 attempts=1', 'Index diagnostics');
     }
     checkIndexTampering("$dir/days", $options);
+    $statePath = "$dir/days/state.json";
+    $savedState = file_get_contents($statePath);
+    $broken = json_decode($savedState, true, 512, JSON_THROW_ON_ERROR);
+    $broken['nextFrom'] = 86402;
+    $journal = file_get_contents("$dir/days/export.log");
+    foreach (['Invalid state checksum', 'Invalid saved index cursor'] as $reason) {
+        file_put_contents($statePath, json_encode($broken, JSON_THROW_ON_ERROR));
+        $requests = [];
+        try {
+            exportMock([], $requests, $delays)->run("$dir/days", $options, $progress);
+            throw new LogicException('Skipped uncommitted interval');
+        } catch (RuntimeException $error) {
+            checkExport($error->getMessage() === $reason, 'Wrong state diagnostics');
+        }
+        checkExport(!$requests && $journal === file_get_contents("$dir/days/export.log"), 'Changed job on invalid state');
+        unset($broken['stateSha256']);
+        $broken['stateSha256'] = hash('sha256', json_encode($broken, JSON_THROW_ON_ERROR));
+    }
+    file_put_contents($statePath, $savedState);
     $requests = [];
     $reply['message']['content_html'] = '<p>One</p><p>Two<br>Three</p><ul><li>A</li><li>B</li></ul>';
     $service = exportMock([

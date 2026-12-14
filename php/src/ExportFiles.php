@@ -6,7 +6,7 @@ use RuntimeException;
 
 final class ExportFiles
 {
-    private const INDEX_VERSION = 11;
+    private const INDEX_VERSION = 12;
 
     private $dir;
     private $log;
@@ -60,6 +60,8 @@ final class ExportFiles
         $this->state = [
             'indexVersion' => self::INDEX_VERSION,
             'attachmentPathVersion' => 2,
+            'committedIntervals' => 0,
+            'nextFrom' => $options['query']['from_time'],
             'indexOffset' => 0,
             'indexSha256' => hash('sha256', ''),
             'options' => $options,
@@ -82,9 +84,15 @@ final class ExportFiles
             if (($this->state['indexVersion'] ?? null) !== self::INDEX_VERSION) {
                 throw new RuntimeException('Incompatible index. Start a new export without --resume.');
             }
+            $checksum = $this->state['stateSha256'] ?? null;
+            unset($this->state['stateSha256']);
+            if ($checksum !== $this->stateChecksum()) {
+                throw new RuntimeException('Invalid state checksum');
+            }
             if ($this->state['options'] !== $options) {
                 throw new RuntimeException('Resume requires the original export parameters and account');
             }
+            $this->validateCursor();
             if (!empty($this->state['complete'])
                 && (is_file("$directory/manifest.json") || !is_file("$directory/index.jsonl"))) {
                 throw new RuntimeException('Export already complete');
@@ -172,7 +180,7 @@ final class ExportFiles
             throw new RuntimeException('Invalid saved index');
         }
 
-        return [$this->state['nextFrom'] ?? $this->state['options']['query']['from_time'], $seen];
+        return [$this->state['nextFrom'], $seen];
     }
 
     public function rollbackInterval(): void
@@ -191,6 +199,7 @@ final class ExportFiles
         }
         $this->state['indexOffset'] = $offset;
         $this->state['indexSha256'] = hash_final(hash_copy($this->indexHash));
+        $this->state['committedIntervals']++;
         $this->state['nextFrom'] = $nextFrom;
         $this->state['indexed'] = $count;
         $this->save();
@@ -636,6 +645,25 @@ final class ExportFiles
         }
     }
 
+    private function stateChecksum(): string
+    {
+        return hash('sha256', json_encode($this->state, JSON_THROW_ON_ERROR));
+    }
+
+    private function validateCursor(): void
+    {
+        $query = $this->state['options']['query'];
+        $start = $query['from_time'];
+        $end = $query['to_time'] + 1;
+        $intervals = $this->state['committedIntervals'] ?? null;
+        $days = intdiv($end - $start + 86399, 86400);
+        if (!is_int($intervals) || $intervals < 0 || $intervals > $days
+            || ($this->state['nextFrom'] ?? null) !== min($end, $start + $intervals * 86400)
+            || ($this->hasIndex() && $intervals !== $days)) {
+            throw new RuntimeException('Invalid saved index cursor');
+        }
+    }
+
     private function save(): void
     {
         foreach ($this->outputs as $name => $stream) {
@@ -651,7 +679,8 @@ final class ExportFiles
                 throw new RuntimeException('Cannot read index position');
             }
         }
-        $this->writeJson($this->dir . '/state.json', $this->state);
+        $this->validateCursor();
+        $this->writeJson($this->dir . '/state.json', $this->state + ['stateSha256' => $this->stateChecksum()]);
         $this->log->saved($this->state);
     }
 
